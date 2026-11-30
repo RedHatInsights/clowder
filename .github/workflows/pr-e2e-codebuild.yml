@@ -18,7 +18,6 @@ permissions:
   id-token: write  # Required for OIDC authentication with AWS
   contents: read
   pull-requests: write  # To post comments back to the PR
-  statuses: write  # To create commit status checks
   checks: write  # To create/update the check run shown in the PR Checks tab
 
 env:
@@ -136,15 +135,6 @@ jobs:
             const sha = process.env.PR_SHA;
             const description = 'PR needs rebase - buildspec.yml missing';
 
-            await github.rest.repos.createCommitStatus({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              sha: sha,
-              state: 'failure',
-              context: 'CodeBuild / E2E Tests',
-              description: description
-            });
-
             await github.rest.checks.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -160,7 +150,7 @@ jobs:
 
             core.setFailed('This PR branch does not contain buildspec.yml. Please rebase with master.');
 
-      - name: Create pending status and check run
+      - name: Create in-progress check run
         id: check-run
         if: steps.check-permissions.outputs.allowed == 'true' && steps.check-buildspec.outputs.has-buildspec == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -171,18 +161,6 @@ jobs:
           script: |
             const sha = process.env.PR_SHA;
             const projectUrl = process.env.PROJECT_URL;
-
-            // Legacy commit status, kept so any branch-protection rule that
-            // requires the "CodeBuild / E2E Tests" status keeps working.
-            await github.rest.repos.createCommitStatus({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              sha: sha,
-              state: 'pending',
-              context: 'CodeBuild / E2E Tests',
-              description: 'Running E2E tests...',
-              target_url: projectUrl
-            });
 
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const { data: check } = await github.rest.checks.create({
@@ -230,10 +208,9 @@ jobs:
           PR_ACTOR: ${{ github.actor }}
           PR_REPOSITORY: ${{ github.repository }}
 
-      # Runs on success, failure and cancellation so the status/check never
-      # stays pending. Skipped when the run never got as far as posting
-      # pending (permission denied, PR lookup failed, buildspec missing).
-      - name: Report final status
+      # Report success, failure or cancellation once the PR and buildspec
+      # are known, even if creating the in-progress check failed.
+      - name: Complete check run
         if: always() && steps.pr.outputs.sha != '' && steps.check-buildspec.outputs.has-buildspec == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -257,21 +234,17 @@ jobs:
             const buildUuid = buildId.includes(':') ? buildId.split(':')[1] : '';
             const buildUrl = buildUuid ? `${projectUrl}/build/${buildUuid}` : projectUrl;
 
-            let state, conclusion, description;
+            let conclusion, description;
             if (jobStatus === 'cancelled' || buildOutcome === 'cancelled') {
-              state = 'error';
               conclusion = 'cancelled';
               description = 'E2E run was cancelled';
             } else if (buildOutcome === 'success' && jobStatus === 'success') {
-              state = 'success';
               conclusion = 'success';
               description = 'E2E tests passed';
             } else if (buildUuid) {
-              state = 'failure';
               conclusion = 'failure';
               description = 'E2E tests failed';
             } else {
-              state = 'failure';
               conclusion = 'failure';
               description = 'Failed to start E2E tests';
             }
@@ -287,38 +260,17 @@ jobs:
               `- [GitHub Actions run](${runUrl})`
             ].join('\n');
 
-            // Report to both APIs independently so one failing doesn't
-            // prevent the other from leaving pending.
-            const results = await Promise.allSettled([
-              github.rest.repos.createCommitStatus({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                sha: sha,
-                state: state,
-                context: 'CodeBuild / E2E Tests',
-                description: description,
-                target_url: buildUrl
-              }),
-              (async () => {
-                const params = {
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  status: 'completed',
-                  conclusion: conclusion,
-                  completed_at: new Date().toISOString(),
-                  details_url: buildUrl,
-                  output: { title: description, summary: summary }
-                };
-                if (checkRunId) {
-                  await github.rest.checks.update({ ...params, check_run_id: Number(checkRunId) });
-                } else {
-                  await github.rest.checks.create({ ...params, name: 'CodeBuild / E2E Tests', head_sha: sha });
-                }
-              })()
-            ]);
-
-            const errors = results.filter(r => r.status === 'rejected').map(r => r.reason);
-            if (errors.length) {
-              errors.forEach(e => console.error(e));
-              core.setFailed('Failed to report final E2E status to GitHub');
+            const params = {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              status: 'completed',
+              conclusion: conclusion,
+              completed_at: new Date().toISOString(),
+              details_url: buildUrl,
+              output: { title: description, summary: summary }
+            };
+            if (checkRunId) {
+              await github.rest.checks.update({ ...params, check_run_id: Number(checkRunId) });
+            } else {
+              await github.rest.checks.create({ ...params, name: 'CodeBuild / E2E Tests', head_sha: sha });
             }
