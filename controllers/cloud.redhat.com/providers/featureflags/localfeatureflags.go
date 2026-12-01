@@ -298,10 +298,20 @@ func makeLocalFeatureFlags(_ *crd.ClowdEnvironment, o obj.ClowdObject, objMap pr
 			Name:  "DATABASE_SSL",
 			Value: "false",
 		},
+		// The app-sre unleash image refuses to start without Keycloak settings. They are only
+		// used for UI SSO login; API token auth works without a real Keycloak.
+		{Name: "KC_ISSUER", Value: "http://localhost/keycloak-unused"},
+		{Name: "KC_CLIENT_ID", Value: "unused"},
+		{Name: "KC_CLIENT_SECRET", Value: "unused"},
 	}
 
 	envVars = provutils.AppendEnvVarsFromSecret(envVars, "featureflags-db",
 		provutils.NewSecretEnvVar("DATABASE_URL", "connectionURL"),
+		// Also required at startup by the app-sre unleash image.
+		provutils.NewSecretEnvVar("DATABASE_HOST", "hostname"),
+		provutils.NewSecretEnvVar("DATABASE_USERNAME", "username"),
+		provutils.NewSecretEnvVar("DATABASE_PASSWORD", "password"),
+		provutils.NewSecretEnvVar("DATABASE_NAME", "name"),
 	)
 	envVars = provutils.AppendEnvVarsFromSecret(envVars, nn.Name,
 		provutils.NewSecretEnvVar("INIT_CLIENT_API_TOKENS", "clientAccessToken"),
