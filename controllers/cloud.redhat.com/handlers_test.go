@@ -17,6 +17,7 @@ import (
 	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/config"
 	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/hashcache"
 	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/providers"
+	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/providers/featureflags"
 	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/providers/kafka"
 	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/providers/logging"
 )
@@ -117,6 +118,57 @@ func TestCloudwatchSecretUpdateEnqueuesApp(t *testing.T) {
 
 	if queue.Len() != 1 {
 		t.Fatalf("cloudwatch secret update must enqueue its consuming ClowdApp; got %d requests", queue.Len())
+	}
+	request, _ := queue.Get()
+	defer queue.Done(request)
+	want := types.NamespacedName{Name: app.Name, Namespace: app.Namespace}
+	if request.NamespacedName != want {
+		t.Fatalf("queued %v, want consuming app %v", request.NamespacedName, want)
+	}
+}
+
+func TestFeatureFlagsSecretUpdateEnqueuesApp(t *testing.T) {
+	ctx := context.Background()
+	secret := &core.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "ff-server", Namespace: "shared-config"},
+		Data:       map[string][]byte{"CLIENT_ACCESS_TOKEN": []byte("initial")},
+	}
+	app := &crd.ClowdApp{
+		ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "workload"},
+		Spec:       crd.ClowdAppSpec{EnvName: "environment"},
+	}
+	env := &crd.ClowdEnvironment{
+		ObjectMeta: metav1.ObjectMeta{Name: app.Spec.EnvName},
+		Spec: crd.ClowdEnvironmentSpec{Providers: crd.ProvidersConfig{
+			FeatureFlags: crd.FeatureFlagsConfig{
+				Hostname:      "flags.example",
+				Port:          443,
+				CredentialRef: crd.NamespacedName{Name: secret.Name, Namespace: secret.Namespace},
+			},
+		}},
+	}
+	cachedClient := fake.NewClientBuilder().WithScheme(Scheme).WithObjects(secret, app).Build()
+	cache := hashcache.NewHashCache()
+	provider, err := featureflags.NewAppInterfaceFeatureFlagsProvider(&providers.Provider{
+		Ctx: ctx, Client: cachedClient, Env: env, HashCache: &cache, Config: &config.AppConfig{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.Provide(app); err != nil {
+		t.Fatal(err)
+	}
+	updated := secret.DeepCopy()
+	updated.Data["CLIENT_ACCESS_TOKEN"] = []byte("rotated")
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]())
+	defer queue.ShutDown()
+	handler := &enqueueRequestForObjectCustom{
+		TypeOfOwner: &crd.ClowdApp{}, hashCache: &cache, client: cachedClient, logr: logr.Discard(),
+	}
+	handler.Update(ctx, event.UpdateEvent{ObjectOld: secret, ObjectNew: updated}, queue)
+
+	if queue.Len() != 1 {
+		t.Fatalf("feature flags secret update must enqueue its consuming ClowdApp; got %d requests", queue.Len())
 	}
 	request, _ := queue.Get()
 	defer queue.Done(request)
