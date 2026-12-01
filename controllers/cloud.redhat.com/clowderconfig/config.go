@@ -20,7 +20,6 @@ type ClowderConfig struct {
 		CaddyReverseProxy       string `json:"caddyReverseProxy"`
 		ObjectStoreMinio        string `json:"objectStoreMinio"`
 		FeatureFlagsUnleash     string `json:"featureFlagsUnleash"`
-		FeatureFlagsUnleashEdge string `json:"featureFlagsUnleashEdge"`
 		TokenRefresher          string `json:"tokenRefresher"`
 		OtelCollector           string `json:"otelCollector"`
 		InMemoryDB              string `json:"inMemoryDB"`

@@ -427,7 +427,10 @@ type ReverseProxyConfig struct {
 
 // FeatureFlagsImages defines the container images used for feature flags
 type FeatureFlagsImages struct {
-	Unleash     string `json:"unleash,omitempty"`
+	Unleash string `json:"unleash,omitempty"`
+
+	// Deprecated: Unleash Edge is no longer deployed by Clowder. This field is
+	// ignored and will be removed in a future release.
 	UnleashEdge string `json:"unleashEdge,omitempty"`
 }
 

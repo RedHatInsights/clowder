@@ -10,10 +10,7 @@ import (
 )
 
 // DefaultImageFeatureFlagsUnleash defines the default Unleash server image for feature flags
-var DefaultImageFeatureFlagsUnleash = "unleashorg/unleash-server:5.6.9"
-
-// DefaultImageFeatureFlagsUnleashEdge defines the default Unleash Edge image for feature flags
-var DefaultImageFeatureFlagsUnleashEdge = "unleashorg/unleash-edge:v19.6.3"
+var DefaultImageFeatureFlagsUnleash = "quay.io/redhat-services-prod/app-sre-tenant/unleash-master/unleash-master:ff35f20"
 
 // GetFeatureFlagsUnleashImage returns the Unleash feature flags image for the environment
 func GetFeatureFlagsUnleashImage(env *crd.ClowdEnvironment) string {
@@ -24,17 +21,6 @@ func GetFeatureFlagsUnleashImage(env *crd.ClowdEnvironment) string {
 		return clowderconfig.LoadedConfig.Images.FeatureFlagsUnleash
 	}
 	return DefaultImageFeatureFlagsUnleash
-}
-
-// GetFeatureFlagsUnleashEdgeImage returns the Unleash Edge feature flags image for the environment
-func GetFeatureFlagsUnleashEdgeImage(env *crd.ClowdEnvironment) string {
-	if env.Spec.Providers.FeatureFlags.Images.UnleashEdge != "" {
-		return env.Spec.Providers.FeatureFlags.Images.UnleashEdge
-	}
-	if clowderconfig.LoadedConfig.Images.FeatureFlagsUnleashEdge != "" {
-		return clowderconfig.LoadedConfig.Images.FeatureFlagsUnleashEdge
-	}
-	return DefaultImageFeatureFlagsUnleashEdge
 }
 
 // ProvName identifies the featureflags provider.

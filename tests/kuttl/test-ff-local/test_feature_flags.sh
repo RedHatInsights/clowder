@@ -51,13 +51,6 @@ http_retry() {
     return 1
 }
 
-get_request_edge() {
-    local TOKEN="$1"
-    local ENDPOINT="$2"
-    local RETRIES="$3"
-    http_retry "$RETRIES" "GET" "$TOKEN" "test-ff-local-featureflags-edge:3063${ENDPOINT}"
-}
-
 get_request() {
     local TOKEN="$1"
     local ENDPOINT="$2"
@@ -115,11 +108,5 @@ fi
 echo "Verifying that feature toggle '$FEATURE_TOGGLE_NAME' is enabled..."
 if [ 'true' != "$(get_request "$CLIENT_TOKEN" "/api/client/features/$FEATURE_TOGGLE_NAME" 3 | jq '.enabled==true')" ]; then
     echo "Feature toggle '$FEATURE_TOGGLE_NAME' should be enabled"
-    exit 1
-fi
-
-echo "Testing that feature toggle '$FEATURE_TOGGLE_NAME' is available through edge service..."
-if ! get_request_edge "$CLIENT_TOKEN" "/api/client/features/$FEATURE_TOGGLE_NAME" 15; then
-    echo "Feature toggle '$FEATURE_TOGGLE_NAME' should be available through edge"
     exit 1
 fi

@@ -734,7 +734,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `unleash` _string_ |  |  |  |
-| `unleashEdge` _string_ |  |  |  |
+| `unleashEdge` _string_ | Deprecated: Unleash Edge is no longer deployed by Clowder. This field is<br />ignored and will be removed in a future release. |  |  |
 
 
 #### FeatureFlagsMode
