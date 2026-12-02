@@ -15,10 +15,8 @@ http_retry() {
     local delay=2
     local attempt=1
 
-    # note: whenever the version of wget running in the container is >=1.18, we can use
-    # the --retry-status flag and avoid this complicated retry logic
     while [ $attempt -le $max_attempts ]; do
-        local cmd="kubectl exec -n test-ff-local \"$FEATURE_FLAGS_POD\" -- wget -q -O-"
+        local cmd="kubectl exec -n test-ff-local \"$FEATURE_FLAGS_POD\" -- curl -sSf"
 
         # Add authorization header
         if [ -n "$auth_token" ]; then
@@ -30,7 +28,7 @@ http_retry() {
             # Always add Content-Type header for POST requests
             cmd="$cmd --header \"Content-Type: application/json\""
             # Add POST data - use single quotes to prevent shell interpretation of JSON quotes
-            cmd="$cmd --post-data '$post_data'"
+            cmd="$cmd --data '$post_data'"
         fi
 
         cmd="$cmd \"$url\""
@@ -49,13 +47,6 @@ http_retry() {
 
     echo "All $max_attempts attempts failed" >&2
     return 1
-}
-
-get_request_edge() {
-    local TOKEN="$1"
-    local ENDPOINT="$2"
-    local RETRIES="$3"
-    http_retry "$RETRIES" "GET" "$TOKEN" "test-ff-local-featureflags-edge:3063${ENDPOINT}"
 }
 
 get_request() {
@@ -115,11 +106,5 @@ fi
 echo "Verifying that feature toggle '$FEATURE_TOGGLE_NAME' is enabled..."
 if [ 'true' != "$(get_request "$CLIENT_TOKEN" "/api/client/features/$FEATURE_TOGGLE_NAME" 3 | jq '.enabled==true')" ]; then
     echo "Feature toggle '$FEATURE_TOGGLE_NAME' should be enabled"
-    exit 1
-fi
-
-echo "Testing that feature toggle '$FEATURE_TOGGLE_NAME' is available through edge service..."
-if ! get_request_edge "$CLIENT_TOKEN" "/api/client/features/$FEATURE_TOGGLE_NAME" 15; then
-    echo "Feature toggle '$FEATURE_TOGGLE_NAME' should be available through edge"
     exit 1
 fi

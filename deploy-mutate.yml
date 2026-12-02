@@ -10820,6 +10820,10 @@ objects:
                             unleash:
                               type: string
                             unleashEdge:
+                              description: 'Deprecated: Unleash Edge is no longer
+                                deployed by Clowder. This field is
+
+                                ignored and will be removed in a future release.'
                               type: string
                           type: object
                         mode:

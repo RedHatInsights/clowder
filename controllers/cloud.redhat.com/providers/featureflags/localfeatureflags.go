@@ -25,7 +25,6 @@ import (
 )
 
 const featureFlagsPort = 4242
-const featureFlagsEdgePort = 3063
 
 // LocalFFDeployment is the ident referring to the local Feature Flags deployment object.
 var LocalFFDeployment = rc.NewSingleResourceIdent(ProvName, "ff_deployment", &apps.Deployment{})
@@ -33,14 +32,8 @@ var LocalFFDeployment = rc.NewSingleResourceIdent(ProvName, "ff_deployment", &ap
 // LocalFFService is the ident referring to the local Feature Flags service object.
 var LocalFFService = rc.NewSingleResourceIdent(ProvName, "ff_service", &core.Service{})
 
-// LocalFFEdgeDeployment is the ident referring to the local Unleash edge deployment object.
-var LocalFFEdgeDeployment = rc.NewSingleResourceIdent(ProvName, "ff_edge_deployment", &apps.Deployment{})
-
-// LocalFFEdgeService is the ident referring to the local Unleash edge service object.
-var LocalFFEdgeService = rc.NewSingleResourceIdent(ProvName, "ff_edge_service", &core.Service{})
-
-// LocalFFEdgeIngress is the ident referring to the local Unleash edge ingress object.
-var LocalFFEdgeIngress = rc.NewSingleResourceIdent(ProvName, "ff_edge_ingress", &networking.Ingress{})
+// LocalFFIngress is the ident referring to the local Feature Flags ingress object.
+var LocalFFIngress = rc.NewSingleResourceIdent(ProvName, "ff_ingress", &networking.Ingress{})
 
 // LocalFFSecret is the ident referring to the local Feature Flags secret object.
 var LocalFFSecret = rc.NewSingleResourceIdent(ProvName, "ff_secret", &core.Secret{})
@@ -66,9 +59,7 @@ func NewLocalFeatureFlagsProvider(p *providers.Provider) (providers.ClowderProvi
 	p.Cache.AddPossibleGVKFromIdent(
 		LocalFFDeployment,
 		LocalFFService,
-		LocalFFEdgeDeployment,
-		LocalFFEdgeService,
-		LocalFFEdgeIngress,
+		LocalFFIngress,
 		LocalFFSecret,
 		LocalFFDBDeployment,
 		LocalFFDBService,
@@ -199,16 +190,7 @@ func (ff *localFeatureFlagsProvider) EnvProvide() error {
 		}
 	}
 
-	objList2 := []rc.ResourceIdent{
-		LocalFFEdgeDeployment,
-		LocalFFEdgeService,
-	}
-
-	if err := providers.CachedMakeComponent(ff, objList2, ff.Env, "featureflags-edge", makeLocalFeatureFlagsEdge, false); err != nil {
-		return err
-	}
-
-	if err := makeLocalFFEdgeIngress(ff); err != nil {
+	if err := makeLocalFFIngress(ff); err != nil {
 		return err
 	}
 
@@ -243,12 +225,11 @@ func (ff *localFeatureFlagsProvider) Provide(_ *crd.ClowdApp) error {
 	return nil
 }
 
-func makeLocalFFEdgeIngress(ff *localFeatureFlagsProvider) error {
+func makeLocalFFIngress(ff *localFeatureFlagsProvider) error {
 	nn := providers.GetNamespacedName(ff.Env, "featureflags")
-	nnEdge := providers.GetNamespacedName(ff.Env, "featureflags-edge")
 
 	ingress := &networking.Ingress{}
-	if err := ff.Cache.Create(LocalFFEdgeIngress, nn, ingress); err != nil {
+	if err := ff.Cache.Create(LocalFFIngress, nn, ingress); err != nil {
 		return err
 	}
 
@@ -272,9 +253,9 @@ func makeLocalFFEdgeIngress(ff *localFeatureFlagsProvider) error {
 						PathType: &prefixPathType,
 						Backend: networking.IngressBackend{
 							Service: &networking.IngressServiceBackend{
-								Name: nnEdge.Name,
+								Name: nn.Name,
 								Port: networking.ServiceBackendPort{
-									Name: "unleash-edge",
+									Name: "featureflags",
 								},
 							},
 						},
@@ -284,7 +265,7 @@ func makeLocalFFEdgeIngress(ff *localFeatureFlagsProvider) error {
 		}},
 	}
 
-	if err := ff.Cache.Update(LocalFFEdgeIngress, ingress); err != nil {
+	if err := ff.Cache.Update(LocalFFIngress, ingress); err != nil {
 		return err
 	}
 	return nil
@@ -317,10 +298,20 @@ func makeLocalFeatureFlags(_ *crd.ClowdEnvironment, o obj.ClowdObject, objMap pr
 			Name:  "DATABASE_SSL",
 			Value: "false",
 		},
+		// The app-sre unleash image refuses to start without Keycloak settings. They are only
+		// used for UI SSO login; API token auth works without a real Keycloak.
+		{Name: "KC_ISSUER", Value: "http://localhost/keycloak-unused"},
+		{Name: "KC_CLIENT_ID", Value: "unused"},
+		{Name: "KC_CLIENT_SECRET", Value: "unused"},
 	}
 
 	envVars = provutils.AppendEnvVarsFromSecret(envVars, "featureflags-db",
 		provutils.NewSecretEnvVar("DATABASE_URL", "connectionURL"),
+		// Also required at startup by the app-sre unleash image.
+		provutils.NewSecretEnvVar("DATABASE_HOST", "hostname"),
+		provutils.NewSecretEnvVar("DATABASE_USERNAME", "username"),
+		provutils.NewSecretEnvVar("DATABASE_PASSWORD", "password"),
+		provutils.NewSecretEnvVar("DATABASE_NAME", "name"),
 	)
 	envVars = provutils.AppendEnvVarsFromSecret(envVars, nn.Name,
 		provutils.NewSecretEnvVar("INIT_CLIENT_API_TOKENS", "clientAccessToken"),
@@ -431,112 +422,5 @@ func makeLocalFeatureFlags(_ *crd.ClowdEnvironment, o obj.ClowdObject, objMap pr
 	}}
 
 	utils.MakeService(svc, nn, labels, servicePorts, o, nodePort)
-	return nil
-}
-
-func makeLocalFeatureFlagsEdge(_ *crd.ClowdEnvironment, o obj.ClowdObject, objMap providers.ObjectMap, _ bool, nodePort bool) error {
-
-	nnFF := providers.GetNamespacedName(o, "featureflags")
-	nn := providers.GetNamespacedName(o, "featureflags-edge")
-
-	dd := objMap[LocalFFEdgeDeployment].(*apps.Deployment)
-	svc := objMap[LocalFFEdgeService].(*core.Service)
-
-	labels := o.GetLabels()
-	labels["env-app"] = nnFF.Name
-	labels["service"] = "unleash-edge"
-	labeler := utils.MakeLabeler(nn, labels, o)
-
-	labeler(dd)
-
-	replicas := int32(1)
-
-	dd.Spec.Replicas = &replicas
-	dd.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
-
-	dd.Spec.Template.Labels = labels
-
-	portEdge := int32(featureFlagsEdgePort)
-
-	envVarsEdge := []core.EnvVar{
-		{
-			// communication with the main featureflags service on localhost
-			Name:  "UPSTREAM_URL",
-			Value: fmt.Sprintf("http://%s:%d", nnFF.Name, featureFlagsPort),
-		},
-	}
-	envVarsEdge = provutils.AppendEnvVarsFromSecret(envVarsEdge, nnFF.Name,
-		provutils.NewSecretEnvVar("TOKENS", "clientAccessToken"))
-
-	portsEdge := []core.ContainerPort{{
-		Name:          "service",
-		ContainerPort: portEdge,
-		Protocol:      "TCP",
-	}}
-
-	readinessProbeEdge := core.Probe{
-		ProbeHandler: core.ProbeHandler{
-			Exec: &core.ExecAction{
-				Command: []string{"/unleash-edge", "ready"},
-			},
-		},
-		InitialDelaySeconds: 1,
-		TimeoutSeconds:      5,
-		PeriodSeconds:       30,
-		SuccessThreshold:    1,
-		FailureThreshold:    3,
-	}
-
-	livenessProbeEdge := core.Probe{
-		ProbeHandler: core.ProbeHandler{
-			Exec: &core.ExecAction{
-				Command: []string{"/unleash-edge", "health"},
-			},
-		},
-		InitialDelaySeconds: 30,
-		TimeoutSeconds:      5,
-		PeriodSeconds:       30,
-		SuccessThreshold:    1,
-		FailureThreshold:    3,
-	}
-
-	env, ok := o.(*crd.ClowdEnvironment)
-	if !ok {
-		return fmt.Errorf("could not get env")
-	}
-
-	ce := core.Container{
-		Name:            nn.Name,
-		Image:           GetFeatureFlagsUnleashEdgeImage(env),
-		Env:             envVarsEdge,
-		Ports:           portsEdge,
-		Args:            []string{"edge"},
-		ReadinessProbe:  &readinessProbeEdge,
-		LivenessProbe:   &livenessProbeEdge,
-		ImagePullPolicy: core.PullIfNotPresent,
-		Resources: core.ResourceRequirements{
-			Requests: core.ResourceList{
-				"memory": resource.MustParse("200Mi"),
-				"cpu":    resource.MustParse("100m"),
-			},
-			Limits: core.ResourceList{
-				"memory": resource.MustParse("400Mi"),
-				"cpu":    resource.MustParse("200m"),
-			},
-		},
-	}
-
-	dd.Spec.Template.Spec.Containers = []core.Container{ce}
-	dd.Spec.Template.SetLabels(labels)
-
-	servicePorts := []core.ServicePort{{
-		Name:       "unleash-edge",
-		Port:       portEdge,
-		Protocol:   "TCP",
-		TargetPort: intstr.FromInt(int(portEdge)),
-	}}
-
-	utils.MakeService(svc, nn, labels, servicePorts, o, nodePort)
-
 	return nil
 }
