@@ -18,7 +18,11 @@ package controllers
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -49,6 +53,61 @@ import (
 // ExpectedImageTagAnnotation is the annotation key used on ClowdJobInvocations
 // to specify the expected image tag that the ClowdApp must have before the job runs.
 const ExpectedImageTagAnnotation = "clowder.redhat.com/expected-image-tag"
+
+// JobSpecHashAnnotation is used to track the hash of the Job PodSpec that was
+// used to create the Job. When the ClowdApp's Job spec changes (e.g. DATABASE_ADMIN_CONFIG
+// / POD_CONFIG env var), the CJI can detect the change and re-invoke the Job
+// even though its name (IMAGE_TAG+CJI_UID) hasn't changed. See patchman use case:
+// DATABASE_ADMIN_CONFIG: 'update_users;schema_migration=172' was in ClowdApp but Job still had
+// old POD_CONFIG because CJI had JobMap>0 and was considered Completed.
+const JobSpecHashAnnotation = "clowder.redhat.com/job-spec-hash"
+
+// jobSpecHash returns a short hash of the relevant Job fields that should
+// trigger a re-run when they change. We hash PodSpec (Image, Env, Command, Args,
+// Resources, Volumes) plus Job-level fields like ActiveDeadlineSeconds, Parallelism, Completions.
+func jobSpecHash(job *crd.Job) (string, error) {
+	hashData := struct {
+		PodSpec               crd.PodSpec `json:"podSpec"`
+		ActiveDeadlineSeconds *int64      `json:"activeDeadlineSeconds,omitempty"`
+		Parallelism           *int32      `json:"parallelism,omitempty"`
+		Completions           *int32      `json:"completions,omitempty"`
+		RestartPolicy         string      `json:"restartPolicy,omitempty"`
+	}{
+		PodSpec:               job.PodSpec,
+		ActiveDeadlineSeconds: job.ActiveDeadlineSeconds,
+		Parallelism:           job.Parallelism,
+		Completions:           job.Completions,
+		RestartPolicy:         string(job.RestartPolicy),
+	}
+	b, err := json.Marshal(hashData)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])[:16], nil
+}
+
+// computeCJIJobHash computes a combined hash for all jobs referenced by the CJI.
+// It fetches each job by name from the ClowdApp and hashes them, sorting for determinism.
+func computeCJIJobHash(app *crd.ClowdApp, cji *crd.ClowdJobInvocation) (string, error) {
+	var hashes []string
+	for _, jobName := range cji.Spec.Jobs {
+		job, err := getJobFromName(jobName, app)
+		if err != nil {
+			return "", err
+		}
+		h, err := jobSpecHash(&job)
+		if err != nil {
+			return "", err
+		}
+		hashes = append(hashes, jobName+":"+h)
+	}
+	sort.Strings(hashes)
+	combined := strings.Join(hashes, "|")
+	h := sha256.Sum256([]byte(combined))
+	return hex.EncodeToString(h[:])[:16], nil
+}
+
 
 // ClowdJobInvocationReconciler reconciles a ClowdJobInvocation object
 type ClowdJobInvocationReconciler struct {
@@ -117,11 +176,41 @@ func (r *ClowdJobInvocationReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	// CJI has already invoked a job, we'll update the status. The Job map must have entries
 	// because it can exist to update the status without having done any work.
+	// However, if the ClowdApp's Job spec has changed (e.g. DATABASE_ADMIN_CONFIG/POD_CONFIG),
+	// we should re-invoke the Job. We detect this via a hash of the Job PodSpec stored in an annotation.
+	// This handles the case where ClowdApp has new POD_CONFIG (e.g. schema_migration=172) but the
+	// existing Job still has old env because CJI was considered Completed.
 	if len(cji.Status.JobMap) > 0 {
-		if condErr := SetClowdJobInvocationConditions(ctx, r.Client, &cji, crd.ReconciliationSuccessful, nil); condErr != nil {
-			return ctrl.Result{}, condErr
+		// For hash-based re-invocation, we need to fetch the ClowdApp to compare hashes.
+		// This is a best-effort check; if we cannot fetch or hash, fall back to legacy behaviour (return).
+		requeueForHash := false
+		appForHash := crd.ClowdApp{}
+		if err := r.APIReader.Get(ctx, types.NamespacedName{Name: cji.Spec.AppName, Namespace: req.Namespace}, &appForHash); err == nil {
+			if currentHash, err := computeCJIJobHash(&appForHash, &cji); err == nil {
+				storedHash := ""
+				if cji.Annotations != nil {
+					storedHash = cji.Annotations[JobSpecHashAnnotation]
+				}
+				// Only consider re-invoking if we have a stored hash (i.e. CJI was created with hash support)
+				// This avoids spuriously re-running legacy CJIs on operator upgrade.
+				if storedHash != "" && currentHash != storedHash {
+					r.Log.Info("Job spec changed, re-invoking CJI", "cji", cji.Name, "oldHash", storedHash, "newHash", currentHash)
+					r.Recorder.Eventf(&cji, "Normal", "ClowdJobSpecChanged", "Job spec changed for CJI [%s], re-invoking", cji.Name)
+					// Clear Completed to allow re-invocation; keep JobMap for history but will add new entries
+					if cji.Status.Completed {
+						cji.Status.Completed = false
+					}
+					requeueForHash = true
+				}
+			}
 		}
-		return ctrl.Result{}, nil
+		if !requeueForHash {
+			if condErr := SetClowdJobInvocationConditions(ctx, r.Client, &cji, crd.ReconciliationSuccessful, nil); condErr != nil {
+				return ctrl.Result{}, condErr
+			}
+			return ctrl.Result{}, nil
+		}
+		// else fall through to re-invoke logic below
 	}
 
 	if cji.Spec.Disabled {
@@ -314,6 +403,22 @@ func (r *ClowdJobInvocationReconciler) Reconcile(ctx context.Context, req ctrl.R
 			return ctrl.Result{}, condErr
 		}
 		return ctrl.Result{}, cacheErr
+	}
+
+	// Store the hash of the current Job spec so we can detect changes on next reconcile
+	// This is used to re-invoke Jobs when their PodSpec (e.g. env vars like POD_CONFIG/DATABASE_ADMIN_CONFIG)
+	// changes, even though the CJI name (IMAGE_TAG+CJI_UID) hasn't changed.
+	if hash, err := computeCJIJobHash(&app, &cji); err == nil {
+		if cji.Annotations == nil {
+			cji.Annotations = map[string]string{}
+		}
+		if cji.Annotations[JobSpecHashAnnotation] != hash {
+			cji.Annotations[JobSpecHashAnnotation] = hash
+			if err := r.Client.Update(ctx, &cji); err != nil {
+				r.Log.Error(err, "Failed to update CJI with job hash annotation")
+				// Don't fail reconciliation, the Jobs have already been created
+			}
+		}
 	}
 
 	// Short running jobs may be done by the time the loop is ranged,

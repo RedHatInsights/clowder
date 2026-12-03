@@ -28,6 +28,20 @@ func CreateJobResource(cji *crd.ClowdJobInvocation, env *crd.ClowdEnvironment, a
 	j.Spec.Template.Labels = labels
 	j.Spec.ActiveDeadlineSeconds = job.ActiveDeadlineSeconds
 
+	// Propagate job-spec-hash annotation from CJI to Job for observability
+	if hash, ok := cji.Annotations["clowder.redhat.com/job-spec-hash"]; ok && hash != "" {
+		if j.Annotations == nil {
+			j.Annotations = map[string]string{}
+		}
+		j.Annotations["clowder.redhat.com/job-spec-hash"] = hash
+	}
+	if j.Spec.Template.Annotations == nil {
+		j.Spec.Template.Annotations = map[string]string{}
+	}
+	if hash, ok := cji.Annotations["clowder.redhat.com/job-spec-hash"]; ok && hash != "" {
+		j.Spec.Template.Annotations["clowder.redhat.com/job-spec-hash"] = hash
+	}
+
 	pod := job.PodSpec
 
 	if job.RestartPolicy == "" {
