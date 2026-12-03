@@ -253,6 +253,7 @@ func makeLocalFFIngress(ff *localFeatureFlagsProvider) error {
 			IngressRuleValue: networking.IngressRuleValue{
 				HTTP: &networking.HTTPIngressRuleValue{
 					Paths: []networking.HTTPIngressPath{
+						makeFFIngressPath("/api/client/features", nn.Name, &prefixPathType),
 						makeFFIngressPath("/api/featureflags-noproxy", nn.Name, &prefixPathType),
 					},
 				},
