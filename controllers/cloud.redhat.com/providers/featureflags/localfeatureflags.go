@@ -248,18 +248,10 @@ func makeLocalFFIngress(ff *localFeatureFlagsProvider) error {
 		Rules: []networking.IngressRule{{
 			IngressRuleValue: networking.IngressRuleValue{
 				HTTP: &networking.HTTPIngressRuleValue{
-					Paths: []networking.HTTPIngressPath{{
-						Path:     "/api/client/features",
-						PathType: &prefixPathType,
-						Backend: networking.IngressBackend{
-							Service: &networking.IngressServiceBackend{
-								Name: nn.Name,
-								Port: networking.ServiceBackendPort{
-									Name: "featureflags",
-								},
-							},
-						},
-					}},
+					Paths: []networking.HTTPIngressPath{
+						makeFFIngressPath("/api/client/features", nn.Name, &prefixPathType),
+						makeFFIngressPath("/api/featureflags-noproxy", nn.Name, &prefixPathType),
+					},
 				},
 			},
 		}},
@@ -269,6 +261,19 @@ func makeLocalFFIngress(ff *localFeatureFlagsProvider) error {
 		return err
 	}
 	return nil
+}
+
+func makeFFIngressPath(path, svc string, pt *networking.PathType) networking.HTTPIngressPath {
+	return networking.HTTPIngressPath{
+		Path:     path,
+		PathType: pt,
+		Backend: networking.IngressBackend{
+			Service: &networking.IngressServiceBackend{
+				Name: svc,
+				Port: networking.ServiceBackendPort{Name: "featureflags"},
+			},
+		},
+	}
 }
 
 func makeLocalFeatureFlags(_ *crd.ClowdEnvironment, o obj.ClowdObject, objMap providers.ObjectMap, _ bool, nodePort bool) error {
