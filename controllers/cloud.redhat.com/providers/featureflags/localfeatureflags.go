@@ -244,12 +244,15 @@ func makeLocalFFIngress(ff *localFeatureFlagsProvider) error {
 
 	prefixPathType := networking.PathTypePrefix
 	ingress.Spec = networking.IngressSpec{
+		TLS: []networking.IngressTLS{{
+			Hosts: []string{},
+		}},
 		IngressClassName: &ingressClass,
 		Rules: []networking.IngressRule{{
+			Host: ff.Env.Status.Hostname,
 			IngressRuleValue: networking.IngressRuleValue{
 				HTTP: &networking.HTTPIngressRuleValue{
 					Paths: []networking.HTTPIngressPath{
-						makeFFIngressPath("/api/client/features", nn.Name, &prefixPathType),
 						makeFFIngressPath("/api/featureflags-noproxy", nn.Name, &prefixPathType),
 					},
 				},
