@@ -52,7 +52,7 @@ spec:
     - http:
         paths:
           - pathType: Prefix
-            path: /api/client/features
+            path: /
             backend:
               service:
                 name: test-ff-local-featureflags
