@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	crd "github.com/RedHatInsights/clowder/apis/cloud.redhat.com/v1alpha1"
+	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/clowderconfig"
 	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/config"
 	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/errors"
 	obj "github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/object"
@@ -228,6 +229,14 @@ func (ff *localFeatureFlagsProvider) Provide(_ *crd.ClowdApp) error {
 
 func makeLocalFFIngress(ff *localFeatureFlagsProvider) error {
 	nn := providers.GetNamespacedName(ff.Env, "featureflags")
+
+	// Web provider (order 1) only sets the hostname in local mode; generate it if still empty.
+	if ff.Env.Status.Hostname == "" {
+		ff.Env.Status.Hostname = ff.Env.GenerateHostname(ff.Ctx, ff.Client, ff.Log, !clowderconfig.LoadedConfig.Features.DisableRandomRoutes)
+		if err := ff.Client.Status().Update(ff.Ctx, ff.Env); err != nil {
+			return err
+		}
+	}
 
 	ingress := &networking.Ingress{}
 	if err := ff.Cache.Create(LocalFFIngress, nn, ingress); err != nil {
