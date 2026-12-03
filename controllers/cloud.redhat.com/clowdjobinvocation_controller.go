@@ -108,7 +108,6 @@ func computeCJIJobHash(app *crd.ClowdApp, cji *crd.ClowdJobInvocation) (string, 
 	return hex.EncodeToString(h[:])[:16], nil
 }
 
-
 // ClowdJobInvocationReconciler reconciles a ClowdJobInvocation object
 type ClowdJobInvocationReconciler struct {
 	client.Client
@@ -165,13 +164,31 @@ func (r *ClowdJobInvocationReconciler) Reconcile(ctx context.Context, req ctrl.R
 	}
 
 	// If the status is updated to complete, don't invoke again.
+	// However, if the job spec hash has changed since completion (e.g. new POD_CONFIG),
+	// we should allow re-invocation. This is handled similarly to the JobMap>0 case below.
 	if cji.Status.Completed {
-		r.Log.Info("Job has been completed", "jobinvocation", cji.Name)
-		r.Recorder.Eventf(&cji, "Normal", "ClowdJobInvocationComplete", "ClowdJobInvocation [%s] has completed all jobs", cji.Name)
-		if condErr := SetClowdJobInvocationConditions(ctx, r.Client, &cji, crd.ReconciliationSuccessful, nil); condErr != nil {
-			return ctrl.Result{}, condErr
+		reinvokeCompleted := false
+		if cji.Annotations != nil {
+			if storedHash, ok := cji.Annotations[JobSpecHashAnnotation]; ok && storedHash != "" {
+				appForHash := crd.ClowdApp{}
+				if err := r.APIReader.Get(ctx, types.NamespacedName{Name: cji.Spec.AppName, Namespace: req.Namespace}, &appForHash); err == nil {
+					if currentHash, err := computeCJIJobHash(&appForHash, &cji); err == nil && currentHash != storedHash {
+						r.Log.Info("Completed CJI job spec changed, re-invoking", "cji", cji.Name, "oldHash", storedHash, "newHash", currentHash)
+						reinvokeCompleted = true
+						cji.Status.Completed = false
+					}
+				}
+			}
 		}
-		return ctrl.Result{}, nil
+		if !reinvokeCompleted {
+			r.Log.Info("Job has been completed", "jobinvocation", cji.Name)
+			r.Recorder.Eventf(&cji, "Normal", "ClowdJobInvocationComplete", "ClowdJobInvocation [%s] has completed all jobs", cji.Name)
+			if condErr := SetClowdJobInvocationConditions(ctx, r.Client, &cji, crd.ReconciliationSuccessful, nil); condErr != nil {
+				return ctrl.Result{}, condErr
+			}
+			return ctrl.Result{}, nil
+		}
+		// else fall through to re-invoke
 	}
 
 	// CJI has already invoked a job, we'll update the status. The Job map must have entries
@@ -257,11 +274,14 @@ func (r *ClowdJobInvocationReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	// Ensure the ClowdApp has been reconciled with its current spec before
 	// creating jobs. Without this check, a CJI created concurrently with a
-	// ClowdApp update may read a stale job spec (old image) from the
-	// informer cache before the ClowdApp controller has reconciled.
-	// Skip when Status.Generation is 0 (not yet initialized) for backward
-	// compatibility with ClowdApps reconciled before generation tracking.
-	if app.Status.Generation > 0 && app.Generation != app.Status.Generation {
+	// ClowdApp update may read a stale job spec (old image or env like POD_CONFIG)
+	// from the informer cache before the ClowdApp controller has reconciled.
+	// We now always check Generation, including when Status.Generation==0, to avoid
+	// racing on first reconcile or on env-only changes (e.g. DATABASE_ADMIN_CONFIG
+	// / schema_migration=172). The previous skip for Status.Generation==0 was for
+	// backward compatibility with very old apps that never had generation tracking;
+	// those apps will now requeue once and then proceed after first status update.
+	if app.Generation != app.Status.Generation {
 		r.Log.Info("App not yet reconciled with current generation, requeue",
 			"jobinvocation", cji.Spec.AppName,
 			"namespace", app.Namespace,
@@ -303,6 +323,35 @@ func (r *ClowdJobInvocationReconciler) Reconcile(ctx context.Context, req ctrl.R
 		}
 	}
 
+	// If the CJI carries a job-spec-hash annotation (added in fix for env-var changes),
+	// verify the ClowdApp's current job hash matches. This handles the case where CJI and
+	// ClowdApp are applied together with only an env change (e.g. DATABASE_ADMIN_CONFIG
+	// update_users -> update_users;schema_migration=172) and no image change. Previously
+	// only expected-image-tag was checked, so env-only changes could create a stale Job.
+	if expectedHash, ok := cji.Annotations[JobSpecHashAnnotation]; ok && expectedHash != "" {
+		if currentHash, err := computeCJIJobHash(&app, &cji); err == nil {
+			if currentHash != expectedHash {
+				r.Log.Info("ClowdApp job spec hash does not yet match expected hash, requeue",
+					"jobinvocation", cji.Name,
+					"expectedHash", expectedHash,
+					"currentHash", currentHash,
+					"appName", cji.Spec.AppName,
+				)
+				r.Recorder.Eventf(&cji, "Warning", "JobSpecHashMismatch",
+					"ClowdApp [%s] job spec hash mismatch (expected %s, got %s); requeueing",
+					cji.Spec.AppName, expectedHash, currentHash)
+				hashErr := errors.NewClowderError(fmt.Sprintf(
+					"ClowdApp [%s] job spec hash mismatch (expected %s, got %s)",
+					cji.Spec.AppName, expectedHash, currentHash,
+				))
+				if condErr := SetClowdJobInvocationConditions(ctx, r.Client, &cji, crd.ReconciliationFailed, hashErr); condErr != nil {
+					return ctrl.Result{}, condErr
+				}
+				return ctrl.Result{Requeue: true}, hashErr //nolint:staticcheck // consistent with existing Requeue usage in this file
+			}
+		}
+	}
+
 	// Determine if the ClowdApp containing the Job is ready
 	notReadyError := r.HandleNotReady(ctx, app, cji)
 	if notReadyError != nil {
@@ -323,6 +372,24 @@ func (r *ClowdJobInvocationReconciler) Reconcile(ctx context.Context, req ctrl.R
 		}
 		// requeue with a buffer to let the env come up
 		return ctrl.Result{Requeue: true}, envErr
+	}
+
+	// For new CJIs (or re-invoked CJIs), ensure the expected job-spec-hash annotation is set
+	// before creating Jobs. This allows the race guard above to work on next reconcile and
+	// propagates the correct hash to the Job via CreateJobResource.
+	// We compute hash from current ClowdApp job spec and store it; if CJI already has a hash
+	// (from template's expected value), we keep it as the source of truth for the staleness check
+	// and will update it after successful invoke to the current value.
+	// For now, if CJI has no hash annotation, set it to current hash so future changes can be detected.
+	if _, ok := cji.Annotations[JobSpecHashAnnotation]; !ok {
+		if currentHash, err := computeCJIJobHash(&app, &cji); err == nil {
+			if cji.Annotations == nil {
+				cji.Annotations = map[string]string{}
+			}
+			cji.Annotations[JobSpecHashAnnotation] = currentHash
+			// Don't persist yet; it will be persisted after successful Job creation together with status
+			// But we need it in-memory for CreateJobResource to propagate to Job
+		}
 	}
 
 	// Walk the job names to be invoked and match in the ClowdApp Spec
@@ -414,7 +481,7 @@ func (r *ClowdJobInvocationReconciler) Reconcile(ctx context.Context, req ctrl.R
 		}
 		if cji.Annotations[JobSpecHashAnnotation] != hash {
 			cji.Annotations[JobSpecHashAnnotation] = hash
-			if err := r.Client.Update(ctx, &cji); err != nil {
+			if err := r.Update(ctx, &cji); err != nil {
 				r.Log.Error(err, "Failed to update CJI with job hash annotation")
 				// Don't fail reconciliation, the Jobs have already been created
 			}
