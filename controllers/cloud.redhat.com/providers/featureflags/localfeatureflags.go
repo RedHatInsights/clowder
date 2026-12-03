@@ -3,8 +3,10 @@ package featureflags
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	crd "github.com/RedHatInsights/clowder/apis/cloud.redhat.com/v1alpha1"
+	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/clowderconfig"
 	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/config"
 	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/errors"
 	obj "github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/object"
@@ -228,6 +230,14 @@ func (ff *localFeatureFlagsProvider) Provide(_ *crd.ClowdApp) error {
 func makeLocalFFIngress(ff *localFeatureFlagsProvider) error {
 	nn := providers.GetNamespacedName(ff.Env, "featureflags")
 
+	// Web provider (order 1) only sets the hostname in local mode; generate it if still empty.
+	if ff.Env.Status.Hostname == "" {
+		ff.Env.Status.Hostname = ff.Env.GenerateHostname(ff.Ctx, ff.Client, ff.Log, !clowderconfig.LoadedConfig.Features.DisableRandomRoutes)
+		if err := ff.Client.Status().Update(ff.Ctx, ff.Env); err != nil {
+			return err
+		}
+	}
+
 	ingress := &networking.Ingress{}
 	if err := ff.Cache.Create(LocalFFIngress, nn, ingress); err != nil {
 		return err
@@ -244,22 +254,17 @@ func makeLocalFFIngress(ff *localFeatureFlagsProvider) error {
 
 	prefixPathType := networking.PathTypePrefix
 	ingress.Spec = networking.IngressSpec{
+		TLS: []networking.IngressTLS{{
+			Hosts: []string{},
+		}},
 		IngressClassName: &ingressClass,
 		Rules: []networking.IngressRule{{
+			Host: getFeatureFlagsHostname(ff.Env.Status.Hostname),
 			IngressRuleValue: networking.IngressRuleValue{
 				HTTP: &networking.HTTPIngressRuleValue{
-					Paths: []networking.HTTPIngressPath{{
-						Path:     "/api/client/features",
-						PathType: &prefixPathType,
-						Backend: networking.IngressBackend{
-							Service: &networking.IngressServiceBackend{
-								Name: nn.Name,
-								Port: networking.ServiceBackendPort{
-									Name: "featureflags",
-								},
-							},
-						},
-					}},
+					Paths: []networking.HTTPIngressPath{
+						makeFFIngressPath("/", nn.Name, &prefixPathType),
+					},
 				},
 			},
 		}},
@@ -269,6 +274,27 @@ func makeLocalFFIngress(ff *localFeatureFlagsProvider) error {
 		return err
 	}
 	return nil
+}
+
+// getFeatureFlagsHostname derives a dedicated host, e.g. foo.apps.example.com -> foo-featureflags.apps.example.com
+// (same scheme as the keycloak "-auth" host in the web provider).
+func getFeatureFlagsHostname(hostname string) string {
+	hostComponents := strings.Split(hostname, ".")
+	hostComponents[0] += "-featureflags"
+	return strings.Join(hostComponents, ".")
+}
+
+func makeFFIngressPath(path, svc string, pt *networking.PathType) networking.HTTPIngressPath {
+	return networking.HTTPIngressPath{
+		Path:     path,
+		PathType: pt,
+		Backend: networking.IngressBackend{
+			Service: &networking.IngressServiceBackend{
+				Name: svc,
+				Port: networking.ServiceBackendPort{Name: "featureflags"},
+			},
+		},
+	}
 }
 
 func makeLocalFeatureFlags(_ *crd.ClowdEnvironment, o obj.ClowdObject, objMap providers.ObjectMap, _ bool, nodePort bool) error {
