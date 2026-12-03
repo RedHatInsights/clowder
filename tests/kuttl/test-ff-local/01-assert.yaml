@@ -58,13 +58,6 @@ spec:
                 name: test-ff-local-featureflags
                 port:
                   name: featureflags
-          - pathType: Prefix
-            path: /api/featureflags-noproxy
-            backend:
-              service:
-                name: test-ff-local-featureflags
-                port:
-                  name: featureflags
 ---
 apiVersion: cloud.redhat.com/v1alpha1
 kind: ClowdEnvironment

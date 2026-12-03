@@ -3,6 +3,7 @@ package featureflags
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	crd "github.com/RedHatInsights/clowder/apis/cloud.redhat.com/v1alpha1"
 	"github.com/RedHatInsights/clowder/controllers/cloud.redhat.com/config"
@@ -249,12 +250,11 @@ func makeLocalFFIngress(ff *localFeatureFlagsProvider) error {
 		}},
 		IngressClassName: &ingressClass,
 		Rules: []networking.IngressRule{{
-			Host: ff.Env.Status.Hostname,
+			Host: getFeatureFlagsHostname(ff.Env.Status.Hostname),
 			IngressRuleValue: networking.IngressRuleValue{
 				HTTP: &networking.HTTPIngressRuleValue{
 					Paths: []networking.HTTPIngressPath{
 						makeFFIngressPath("/api/client/features", nn.Name, &prefixPathType),
-						makeFFIngressPath("/api/featureflags-noproxy", nn.Name, &prefixPathType),
 					},
 				},
 			},
@@ -265,6 +265,14 @@ func makeLocalFFIngress(ff *localFeatureFlagsProvider) error {
 		return err
 	}
 	return nil
+}
+
+// getFeatureFlagsHostname derives a dedicated host, e.g. foo.apps.example.com -> foo-featureflags.apps.example.com
+// (same scheme as the keycloak "-auth" host in the web provider).
+func getFeatureFlagsHostname(hostname string) string {
+	hostComponents := strings.Split(hostname, ".")
+	hostComponents[0] += "-featureflags"
+	return strings.Join(hostComponents, ".")
 }
 
 func makeFFIngressPath(path, svc string, pt *networking.PathType) networking.HTTPIngressPath {
