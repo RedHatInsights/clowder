@@ -35,10 +35,10 @@ func TestCJIGenerationCheck(t *testing.T) {
 			expectGenError:   true,
 		},
 		{
-			name:             "statusGeneration 0 (backward compat) - should skip check",
+			name:             "statusGeneration 0 - should requeue (no longer skip for backward compat, ensures env-only changes are caught)",
 			appGeneration:    5,
 			statusGeneration: 0,
-			expectGenError:   false,
+			expectGenError:   true,
 		},
 		{
 			name:             "large generation gap - should requeue",
