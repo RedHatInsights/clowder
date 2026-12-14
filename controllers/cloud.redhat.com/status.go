@@ -562,7 +562,10 @@ func SetClowdAppConditions(ctx context.Context, client client.Client, o *crd.Clo
 
 // SetClowdJobInvocationConditions updates the status conditions for a ClowdJobInvocation
 func SetClowdJobInvocationConditions(ctx context.Context, client client.Client, o *crd.ClowdJobInvocation, state string, err error) error {
-	oldStatus := o.Status.DeepCopy()
+	return setClowdJobInvocationConditions(ctx, client, o, state, o.Status.DeepCopy(), err)
+}
+
+func setClowdJobInvocationConditions(ctx context.Context, client client.Client, o *crd.ClowdJobInvocation, state string, oldStatus *crd.ClowdJobInvocationStatus, err error) error {
 	conditions := []metav1.Condition{}
 
 	loopConditions := []string{crd.ReconciliationSuccessful, crd.ReconciliationFailed}
