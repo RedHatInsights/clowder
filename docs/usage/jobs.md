@@ -100,11 +100,38 @@ A CJI can then be checked by ``oc get cji``
 
 ### Deploying changes to a one-off Job
 
-A fresh ClowdJobInvocation requests a run even when the environment is
-unchanged. With an existing invocation, changing the declared environment
-of a Job requests another run of that Job. This includes init container
-environment variables. Rotating the contents of a referenced Secret or
-ConfigMap does not change the declaration.
+**Use one trigger per deployment** unless you explicitly pair the Job and
+invocation as described below.
+
+- **To run with new settings**, change the Job's environment and keep the
+  existing ClowdJobInvocation (CJI) name. For example, change
+  `SQL_JOB_FILE` and leave `CJI_UID` unchanged. Clowder requests another
+  run of the affected Job.
+- **To rerun the same settings**, keep the environment unchanged and bump
+  `CJI_UID` to create a fresh CJI. This requests a run of every Job
+  referenced by that CJI.
+
+Check the **rendered CJI name**. For example, with
+`sql-${IMAGE_TAG}-${CJI_UID}`, changing either parameter creates a new
+name. If the template generates a random `CJI_UID` by default, explicitly
+set it to the current suffix for an environment-only change. Omitting it
+can trigger a second run.
+
+Environment changes include variables declared on the main container and
+init containers. Rotating the contents of a referenced Secret or ConfigMap
+does not change the declaration.
+
+#### Why combining both triggers can run a Job twice
+
+Without pairing, Clowder allows five seconds for related writes to arrive.
+If the new CJI arrives first and the image is unchanged, Clowder can start
+the Job with the previous environment before the ClowdApp update arrives.
+It then queues another run with the new environment. For a SQL Job this
+could execute the previous script again. If the app arrives first, a late
+CJI can request a second run with the new environment. A deliberate retry
+within the five-second window can also be combined with the automatic run.
+
+#### Pairing a Job and invocation in one deployment
 
 When a deployment changes the invocation name and environment together,
 Kubernetes may deliver the CJI and ClowdApp in either order. The CJI refers
@@ -150,11 +177,7 @@ CJI without the invocation annotation. It runs once with the current
 environment. The named deployment continues to handle later environment
 changes.
 
-Without the annotations, the controller cannot distinguish two delayed writes
-from separate requests. It allows a five-second interval for an unpinned new
-invocation to see an app update and for a new invocation to claim an automatic
-run of the same generation. A delayed update can still cause an additional run,
-and a deliberate retry in that interval can be combined with the automatic run.
+#### Queued runs and upgrades
 
 When a run is still active, Clowder creates a suspended Job for each changed
 environment it observes and releases these Jobs in order after the preceding
