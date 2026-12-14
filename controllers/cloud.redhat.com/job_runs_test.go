@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	crd "github.com/RedHatInsights/clowder/apis/cloud.redhat.com/v1alpha1"
 	"github.com/stretchr/testify/require"
@@ -44,6 +45,16 @@ func (f *runFixture) create(name string, jobs ...string) *crd.ClowdJobInvocation
 	cji := &crd.ClowdJobInvocation{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", UID: types.UID(name), Annotations: map[string]string{ExpectedImageTagAnnotation: "1"}},
 		Spec: crd.ClowdJobInvocationSpec{AppName: f.app.Name, RunOnNotReady: true, Jobs: jobs}}
 	require.NoError(f.T, f.Create(f.Context(), cji))
+	return cji
+}
+
+// Age the request past the fallback interval before its first reconcile.
+func (f *runFixture) paired(name string, jobs ...string) *crd.ClowdJobInvocation {
+	f.Helper()
+	cji := f.create(name, jobs...)
+	cji.Annotations[invocationAnnotation] = name
+	cji.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Minute))
+	require.NoError(f.T, f.Update(f.Context(), cji))
 	return cji
 }
 
@@ -108,7 +119,7 @@ func TestCJICombinedUpdate(t *testing.T) {
 				f.updateApp(file, "")
 				next = f.create("next", "sql")
 			case "paired-cji-first":
-				next = f.create("next", "sql")
+				next = f.paired("next", "sql")
 				require.NoError(t, f.reconcile(next))
 				f.jobs(1)
 				f.updateApp(file, next.Name)
@@ -116,7 +127,7 @@ func TestCJICombinedUpdate(t *testing.T) {
 				f.updateApp(file, "next")
 				require.NoError(t, f.reconcile(old))
 				f.jobs(1)
-				next = f.create("next", "sql")
+				next = f.paired("next", "sql")
 			case "uid-only":
 				file = "a.sql"
 				next = f.create("next", "sql")
@@ -136,6 +147,87 @@ func TestCJICombinedUpdate(t *testing.T) {
 				require.Equal(t, file, j.Spec.Template.Spec.Containers[0].Env[0].Value)
 			}
 		})
+	}
+}
+
+func TestCJIFirstPairedDeployment(t *testing.T) {
+	f := newRunFixture(t, interceptor.Funcs{})
+	old := f.create("old", "sql")
+	require.NoError(t, f.reconcile(old))
+	f.finish(f.jobs(1)[0])
+	require.NoError(t, f.reconcile(old))
+
+	// No marker exists yet on the app. A delayed app update must never
+	// let the new invocation run the previous SQL file.
+	next := f.paired("next", "sql")
+	require.NoError(t, f.reconcile(next))
+	require.NoError(t, f.reconcile(next))
+	f.jobs(1)
+	f.updateApp("b.sql", next.Name)
+	require.NoError(t, f.reconcile(old))
+	require.NoError(t, f.reconcile(next))
+	require.NoError(t, f.reconcile(next))
+	for _, j := range f.jobs(2) {
+		if !jobFinished(&j) {
+			require.True(t, belongsTo(&j, next))
+			require.Equal(t, "b.sql", j.Spec.Template.Spec.Containers[0].Env[0].Value)
+		}
+	}
+}
+
+func TestCJIPairingRequiresEveryJob(t *testing.T) {
+	f := newRunFixture(t, interceptor.Funcs{})
+	next := f.paired("next", "sql", "other")
+	f.updateApp("b.sql", next.Name)
+	require.NoError(t, f.reconcile(next))
+	f.jobs(0)
+
+	f.app.Spec.Jobs[1].PodSpec.Metadata.Annotations = map[string]string{invocationAnnotation: next.Name}
+	f.updateApp("b.sql", next.Name)
+	require.NoError(t, f.reconcile(next))
+	f.jobs(2)
+}
+
+func TestCJIManualRetryOfPairedJob(t *testing.T) {
+	f := newRunFixture(t, interceptor.Funcs{})
+	deployment := f.paired("deployment", "sql")
+	f.updateApp("a.sql", deployment.Name)
+	require.NoError(t, f.reconcile(deployment))
+	initial := f.jobs(1)[0]
+
+	retry := f.create("manual", "sql")
+	require.NoError(t, f.reconcile(retry))
+	require.NoError(t, f.reconcile(retry))
+	for _, j := range f.jobs(2) {
+		if j.Name != initial.Name {
+			require.True(t, belongsTo(&j, retry))
+			require.NotNil(t, j.Spec.Suspend)
+			require.True(t, *j.Spec.Suspend)
+		}
+	}
+	f.finish(initial)
+	require.NoError(t, f.reconcile(retry))
+	for _, j := range f.jobs(2) {
+		if belongsTo(&j, retry) {
+			require.False(t, j.Spec.Suspend != nil && *j.Spec.Suspend)
+			f.finish(j)
+		}
+	}
+	require.NoError(t, f.reconcile(retry))
+	require.True(t, retry.Status.Completed)
+
+	// A manual run must neither follow future changes nor prevent the
+	// paired invocation from observing them.
+	f.updateApp("b.sql", deployment.Name)
+	require.NoError(t, f.reconcile(retry))
+	f.jobs(2)
+	require.NoError(t, f.reconcile(deployment))
+	require.NoError(t, f.reconcile(retry))
+	for _, j := range f.jobs(3) {
+		if !jobFinished(&j) {
+			require.True(t, belongsTo(&j, deployment))
+			require.Equal(t, "b.sql", j.Spec.Template.Spec.Containers[0].Env[0].Value)
+		}
 	}
 }
 

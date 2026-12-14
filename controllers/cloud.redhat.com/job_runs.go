@@ -212,32 +212,33 @@ func (r *ClowdJobInvocationReconciler) claimRun(ctx context.Context, run jobRun,
 	return r.Patch(ctx, run.job, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }
 
-// Templates can identify the CJI on the Job itself. This binds both sides
-// of a rollout even when the two API writes arrive far apart.
+// Mark both resources so the first paired CJI can recognize an older,
+// unmarked app. An independent manual CJI has no such marker.
 const invocationAnnotation = "clowder.redhat.com/invocation"
 
 func invocationMatches(app *crd.ClowdApp, cji *crd.ClowdJobInvocation) (matched, explicit bool) {
+	expected := cji.Annotations[invocationAnnotation]
 	explicit = len(cji.Spec.Jobs) > 0
 	for _, name := range cji.Spec.Jobs {
 		job, err := getJobFromName(name, app)
 		if err != nil {
-			return true, false
+			// An unpaired request follows normal missing/disabled Job handling.
+			return expected == "", false
 		}
 		target := job.PodSpec.Metadata.Annotations[invocationAnnotation]
+		if expected != "" && (expected != cji.Name || target != expected) {
+			return false, true
+		}
 		if target == "" {
 			explicit = false
-			continue
-		}
-		if target != cji.Name {
-			return false, true
 		}
 	}
 	return true, explicit
 }
 
 // The two resources are separate API writes. Allow a short interval for an
-// unpinned invocation to observe the app update in the same bundle. Callers
-// that need an ordering guarantee can supply the expected job-spec-hash.
+// unpinned invocation to observe the app update in the same bundle. A paired
+// invocation retries at this interval without falling back to an older spec.
 const bundleInterval = 5 * time.Second
 
 func sameBundle(run *jobRun, cji *crd.ClowdJobInvocation) bool {
@@ -270,18 +271,24 @@ func (r *ClowdJobInvocationReconciler) reconcileJob(ctx context.Context, cache *
 			own = last
 		}
 	}
+	target := job.PodSpec.Metadata.Annotations[invocationAnnotation]
 	switch {
 	case own != nil:
 		cji.Status.JobMap[own.job.Name] = crd.JobInvoked
-		// Only the most recent invocation follows future env changes.
-		if own != last || own.EnvHash == hash || own.Generation > app.Generation {
+		// A manual retry may be the latest run. Only the named deployment
+		// follows env changes when the Job is paired.
+		followsEnv := own == last
+		if target != "" {
+			followsEnv = target == cji.Name
+		}
+		if !followsEnv || own.EnvHash == hash || own.Generation > app.Generation {
 			return own.job.Spec.Suspend != nil && *own.job.Spec.Suspend, nil
 		}
 	case invoked:
 		// Never reconstruct a missing historical Job from today's spec.
 		return false, nil
 	case last != nil && last.Automatic && last.Generation == app.Generation && last.EnvHash == hash &&
-		job.PodSpec.Metadata.Annotations[invocationAnnotation] == "" && sameBundle(last, cji):
+		target == "" && sameBundle(last, cji):
 		if err := r.claimRun(ctx, *last, cji); err != nil {
 			return false, err
 		}

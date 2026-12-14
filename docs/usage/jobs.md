@@ -107,8 +107,11 @@ environment variables. Rotating the contents of a referenced Secret or
 ConfigMap does not change the declaration.
 
 When a deployment changes the invocation name and environment together,
-use the same name in both places to request one run. In an OpenShift
-template, set the following fields on the ClowdApp and CJI.
+Kubernetes may deliver the CJI and ClowdApp in either order. The CJI refers
+to the Job by name and does not contain its environment. To request one
+run with the new environment, put the rendered CJI name in the
+`clowder.redhat.com/invocation` annotation on both the CJI and every
+referenced Job. For example, use these fields in an OpenShift template.
 
 ```yaml
 # ClowdApp spec
@@ -127,6 +130,7 @@ jobs:
 metadata:
   name: sql-${IMAGE_TAG}-${CJI_UID}
   annotations:
+    clowder.redhat.com/invocation: sql-${IMAGE_TAG}-${CJI_UID}
     clowder.redhat.com/expected-image-tag: ${IMAGE_TAG}
 spec:
   appName: sample-app
@@ -134,11 +138,19 @@ spec:
     - sql
 ```
 
-With this annotation, the Job waits for its named CJI and a new CJI waits for
-the matching Job definition. Keep the annotation in the template on subsequent
-deployments. Introduce it with the current CJI name before changing that name.
+If the CJI arrives first, its annotation tells Clowder to wait even when
+the existing ClowdApp has no annotation yet. If the ClowdApp arrives first,
+the previous invocation does not run the new environment. Clowder checks
+again every five seconds while the names differ. It will keep waiting if
+the matching definition never arrives. Check both annotations if a run is
+stuck. Keep both annotations in the template on subsequent deployments.
 
-Without a shared name, the controller cannot distinguish two delayed writes
+For a separate manual retry of a paired Job, create a differently named
+CJI without the invocation annotation. It runs once with the current
+environment. The named deployment continues to handle later environment
+changes.
+
+Without the annotations, the controller cannot distinguish two delayed writes
 from separate requests. It allows a five-second interval for an unpinned new
 invocation to see an app update and for a new invocation to claim an automatic
 run of the same generation. A delayed update can still cause an additional run,
