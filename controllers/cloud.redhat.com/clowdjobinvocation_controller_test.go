@@ -685,9 +685,8 @@ func TestCJIEnvOnlyChange(t *testing.T) {
 	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cji)}
 	reconcile := func() {
 		t.Helper()
-		result, err := r.Reconcile(ctx, req)
+		_, err := r.Reconcile(ctx, req)
 		require.NoError(t, err)
-		require.True(t, result.IsZero())
 		require.NoError(t, c.Get(ctx, req.NamespacedName, cji))
 	}
 	checkJob := func(count int, file string) batchv1.Job {
@@ -730,14 +729,35 @@ func TestCJIEnvOnlyChange(t *testing.T) {
 	require.False(t, cji.Status.Completed)
 	checkJob(2, "second.sql")
 	reconcile()
-	checkJob(2, "second.sql")
+	second := checkJob(2, "second.sql")
 
 	// The replacement may still be pending. Even when conditions stay the
 	// same the status update must persist the new JobMap.
 	app.Spec.Jobs[0].PodSpec.Env[0].Value = "third.sql"
 	require.NoError(t, c.Update(ctx, app))
 	reconcile()
-	checkJob(3, "third.sql")
+	third := checkJob(3, "third.sql")
+	require.Equal(t, new(true), third.Spec.Suspend)
+
+	// Reverting the env is another change. Preserve both intermediate
+	// environments and release them in order, including after a failure.
+	app.Spec.Jobs[0].PodSpec.Env[0].Value = "first.sql"
+	require.NoError(t, c.Update(ctx, app))
+	reconcile()
+	fourth := checkJob(4, "first.sql")
+	require.Equal(t, new(true), fourth.Spec.Suspend)
+	second.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}
+	require.NoError(t, c.Status().Update(ctx, &second))
+	reconcile()
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(&third), &third))
+	require.Equal(t, new(false), third.Spec.Suspend)
+	fourth = checkJob(4, "first.sql")
+	require.Equal(t, new(true), fourth.Spec.Suspend)
+	third.Status.Conditions = first.Status.Conditions
+	require.NoError(t, c.Status().Update(ctx, &third))
+	reconcile()
+	fourth = checkJob(4, "first.sql")
+	require.Equal(t, new(false), fourth.Spec.Suspend)
 
 	// An old invocation pinned to another image must not run on rollout.
 	app.Spec.Jobs[0].PodSpec.Image = "busybox:2"
@@ -745,7 +765,7 @@ func TestCJIEnvOnlyChange(t *testing.T) {
 	reconcile()
 	var jobs batchv1.JobList
 	require.NoError(t, c.List(ctx, &jobs))
-	require.Len(t, jobs.Items, 3)
+	require.Len(t, jobs.Items, 4)
 }
 
 // Exercise the manager's ClowdApp watch against a real API server. After the

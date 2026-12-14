@@ -98,6 +98,64 @@ To apply a CJI, run  ``oc apply -f cji.yml``
 
 A CJI can then be checked by ``oc get cji``
 
+### Deploying changes to a one-off Job
+
+A fresh ClowdJobInvocation requests a run even when the environment is
+unchanged. With an existing invocation, changing the declared environment
+of a Job requests another run of that Job. This includes init container
+environment variables. Rotating the contents of a referenced Secret or
+ConfigMap does not change the declaration.
+
+When a deployment changes the invocation name and environment together,
+use the same name in both places to request one run. In an OpenShift
+template, set the following fields on the ClowdApp and CJI.
+
+```yaml
+# ClowdApp spec
+jobs:
+  - name: sql
+    podSpec:
+      metadata:
+        annotations:
+          clowder.redhat.com/invocation: sql-${IMAGE_TAG}-${CJI_UID}
+      image: ${IMAGE}:${IMAGE_TAG}
+      env:
+        - name: SQL_JOB_FILE
+          value: ${SQL_JOB_FILE}
+---
+# ClowdJobInvocation
+metadata:
+  name: sql-${IMAGE_TAG}-${CJI_UID}
+  annotations:
+    clowder.redhat.com/expected-image-tag: ${IMAGE_TAG}
+spec:
+  appName: sample-app
+  jobs:
+    - sql
+```
+
+With this annotation, the Job waits for its named CJI and a new CJI waits for
+the matching Job definition. Keep the annotation in the template on subsequent
+deployments. Introduce it with the current CJI name before changing that name.
+
+Without a shared name, the controller cannot distinguish two delayed writes
+from separate requests. It allows a five-second interval for an unpinned new
+invocation to see an app update and for a new invocation to claim an automatic
+run of the same generation. A delayed update can still cause an additional run,
+and a deliberate retry in that interval can be combined with the automatic run.
+
+When a run is still active, Clowder creates a suspended Job for each changed
+environment it observes and releases these Jobs in order after the preceding
+Job succeeds or fails. Keep the owning CJIs and Jobs until the queue drains.
+Intermediate edits that Kubernetes coalesces before reconciliation cannot be
+recovered. The CJI's `status.jobMap` tracks the latest requested Job for
+each name. A completed CJI can include failed Jobs.
+
+On upgrade, Clowder can initialize tracking for an existing invocation when
+its owned Job carries a matching spec hash. If the old spec cannot be verified,
+create a fresh CJI to establish the baseline. Upgrading alone does not replay
+historical Jobs.
+
 ## Running IQE Tests with ClowdJobs
 
 Part of the mission for jobs was to empower developers to run the full suite
