@@ -7,7 +7,7 @@ require (
 	github.com/RedHatInsights/cyndi-operator v0.1.13
 	github.com/RedHatInsights/go-difflib v1.0.0
 	github.com/RedHatInsights/rhc-osdk-utils v0.15.1
-	github.com/RedHatInsights/strimzi-client-go v0.40.0
+	github.com/RedHatInsights/strimzi-client-go v0.41.0
 	github.com/caddyserver/caddy/v2 v2.11.5
 	github.com/cert-manager/cert-manager v1.21.2
 	github.com/go-logr/logr v1.4.4
@@ -248,7 +248,6 @@ require (
 )
 
 replace (
-	github.com/RedHatInsights/strimzi-client-go => ../strimzi-client-go
 	k8s.io/api => k8s.io/api v0.36.4
 	k8s.io/apiextensions-apiserver => k8s.io/apiextensions-apiserver v0.36.4
 	k8s.io/apimachinery => k8s.io/apimachinery v0.36.4
