@@ -14,6 +14,8 @@ spec:
       mode: operator
       path: "/metrics"
     kafka:
+      connect:
+        image: quay.io/cloudservices/xjoin-kafka-connect-strimzi:9ead624
       cluster:
         name: strimzi-topic-basic
         namespace: test-kafka-strimzi-topic-kafka

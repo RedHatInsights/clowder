@@ -17,6 +17,7 @@ spec:
         namespace: test-cyndi-strimzi-kafka
         name: test-cyndi-strimzi
       connect:
+        image: quay.io/cloudservices/xjoin-kafka-connect-strimzi:9ead624
         name: test-cyndi-strimzi-cluster
       mode: operator
     db:

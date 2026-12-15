@@ -14,6 +14,8 @@ spec:
       mode: operator
       path: "/metrics"
     kafka:
+      connect:
+        image: quay.io/cloudservices/xjoin-kafka-connect-strimzi:9ead624
       cluster:
         name: test-clowdapp-watcher-kafka-strimzi
         namespace: test-clowdapp-watcher-kafka-strimzi-kafka
