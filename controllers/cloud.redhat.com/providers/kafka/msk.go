@@ -211,11 +211,19 @@ func (s mskProvider) connectConfig(config *apiextensions.JSON) error {
 		replicas = s.Env.Spec.Providers.Kafka.KafkaConnectReplicaCount
 	}
 
+	// The group.id / *.storage.topic keys are kept in spec.config for compatibility
+	// with operators older than Strimzi 0.49.0, which prune the top-level
+	// KafkaConnect fields. Newer operators prefer the top-level fields and ignore
+	// these deprecated keys.
 	connectConfig := genericConfig{
 		"config.storage.replication.factor":       strconv.Itoa(replicas),
+		"config.storage.topic":                    fmt.Sprintf("%v-connect-cluster-configs", s.Env.Name),
 		"connector.client.config.override.policy": "All",
-		"offset.storage.replication.factor":       strconv.Itoa(replicas),
-		"status.storage.replication.factor":       strconv.Itoa(replicas),
+		"group.id":                          "connect-cluster",
+		"offset.storage.replication.factor": strconv.Itoa(replicas),
+		"offset.storage.topic":              fmt.Sprintf("%v-connect-cluster-offsets", s.Env.Name),
+		"status.storage.replication.factor": strconv.Itoa(replicas),
+		"status.storage.topic":              fmt.Sprintf("%v-connect-cluster-status", s.Env.Name),
 	}
 
 	byteData, err := json.Marshal(connectConfig)

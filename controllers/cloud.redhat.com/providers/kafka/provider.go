@@ -36,9 +36,10 @@ type providerInterface interface {
 	getKafkaConnectTrustedCertSecretName() (string, error)
 }
 
-// kafkaConnectTopics defines the Kafka Connect worker settings that newer Strimzi
-// versions (>= 0.46.0) require as top-level KafkaConnect spec fields instead of
-// entries in spec.config.
+// kafkaConnectTopics defines the Kafka Connect worker settings that Strimzi
+// >= 0.49.0 prefers as top-level KafkaConnect spec fields instead of entries in
+// spec.config, where they are deprecated. Older operators prune these fields,
+// so the deprecated spec.config keys are emitted alongside for compatibility.
 type kafkaConnectTopics struct {
 	GroupID            string
 	ConfigStorageTopic string

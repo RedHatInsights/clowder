@@ -71,14 +71,17 @@ spec:
   version: "3.8.0"
   image: "quay.io/redhat-services-prod/hcm-eng-prod-tenant/kafka-connect/kafka-connect:latest"
   bootstrapServers: my-pvc-cluster-kafka-bootstrap.test-kafka-strimzi-pvc-kafka.svc:9092
-  groupId: connect-cluster
-  configStorageTopic: connect-cluster-configs
-  offsetStorageTopic: connect-cluster-offsets
-  statusStorageTopic: connect-cluster-status
   config:
     config.providers: secrets
     config.providers.secrets.class: io.strimzi.kafka.KubernetesSecretConfigProvider
+    config.storage.replication.factor: "-1"
+    config.storage.topic: connect-cluster-configs
+    group.id: connect-cluster
     key.converter: org.apache.kafka.connect.json.JsonConverter
+    offset.storage.replication.factor: "-1"
+    offset.storage.topic: connect-cluster-offsets
+    status.storage.replication.factor: "-1"
+    status.storage.topic: connect-cluster-status
     value.converter: org.apache.kafka.connect.json.JsonConverter
   resources:  # assert default resource settings are used
     limits:
