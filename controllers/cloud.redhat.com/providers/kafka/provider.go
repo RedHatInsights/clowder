@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	cyndi "github.com/RedHatInsights/cyndi-operator/api/v1alpha1"
 	strimzi "github.com/RedHatInsights/strimzi-client-go/apis/kafka.strimzi.io/v1beta2"
@@ -53,6 +54,12 @@ type rootKafkaProvider struct {
 
 // DefaultImageKafkaConnect defines the default Kafka Connect image
 var DefaultImageKafkaConnect = "quay.io/redhat-services-prod/hcm-eng-prod-tenant/kafka-connect/kafka-connect:latest"
+
+// connectFieldsAppliedOnce tracks whether the top-level KafkaConnect worker
+// fields have been applied at least once, so the provider can detect operators
+// that prune them (Strimzi < 0.49.0) and stop re-sending a no-op update on
+// every reconciliation.
+var connectFieldsAppliedOnce atomic.Bool
 
 // ProvName is the name/ident of the provider
 var ProvName = "kafka"
@@ -344,6 +351,9 @@ func configureKafkaConnectCluster(s providerInterface) error {
 		}
 	}
 
+	// capture the pre-existing spec (if any) before overwriting it
+	liveSpec := k.Spec
+
 	// populate options from the kafka provider's KafkaConnectClusterOptions
 	replicas := s.GetEnv().Spec.Providers.Kafka.Connect.Replicas
 	if replicas < int32(1) {
@@ -368,6 +378,23 @@ func configureKafkaConnectCluster(s providerInterface) error {
 	}
 
 	topics := s.connectTopics()
+
+	// Only emit the top-level worker fields when the operator supports them. Operators
+	// older than Strimzi 0.49.0 prune these fields on apply, so emitting them makes
+	// every reconciliation a no-op update (and each such update re-triggers the
+	// operator's own reconcile). After the first apply, an empty GroupID on the live
+	// object means the operator pruned the fields and they should stop being set;
+	// a live object that carries them means they are honored and are kept.
+	topLevelSupported := true
+	if liveSpec != nil {
+		if liveSpec.GroupID == "" {
+			// first encounter: try setting the fields once; if a later reconcile
+			// still sees an empty GroupID, the operator pruned them
+			topLevelSupported = !connectFieldsAppliedOnce.Swap(true)
+		} else {
+			connectFieldsAppliedOnce.Store(true)
+		}
+	}
 
 	username := s.getConnectClusterUserName()
 
@@ -394,6 +421,13 @@ func configureKafkaConnectCluster(s providerInterface) error {
 			Xms: utils.StringPtr("2G"),
 			Xmx: utils.StringPtr("2G"),
 		},
+	}
+
+	if !topLevelSupported {
+		k.Spec.GroupID = ""
+		k.Spec.ConfigStorageTopic = ""
+		k.Spec.OffsetStorageTopic = ""
+		k.Spec.StatusStorageTopic = ""
 	}
 
 	secName, err := s.getKafkaConnectTrustedCertSecretName()
