@@ -123,13 +123,15 @@ does not change the declaration.
 
 #### Why combining both triggers can run a Job twice
 
-Without pairing, Clowder allows five seconds for related writes to arrive.
+Without pairing, Clowder allows ten seconds for related writes to arrive.
+A new CJI can therefore wait up to ten seconds from creation even when
+only `CJI_UID` changed. This window does not delay scheduled CronJobs.
 If the new CJI arrives first and the image is unchanged, Clowder can start
 the Job with the previous environment before the ClowdApp update arrives.
 It then queues another run with the new environment. For a SQL Job this
 could execute the previous script again. If the app arrives first, a late
 CJI can request a second run with the new environment. A deliberate retry
-within the five-second window can also be combined with the automatic run.
+within the ten-second window can also be combined with the automatic run.
 
 #### Pairing a Job and invocation in one deployment
 

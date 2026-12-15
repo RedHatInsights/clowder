@@ -236,16 +236,18 @@ func invocationMatches(app *crd.ClowdApp, cji *crd.ClowdJobInvocation) (matched,
 	return true, explicit
 }
 
-// The two resources are separate API writes. Allow a short interval for an
-// unpinned invocation to observe the app update in the same bundle. A paired
-// invocation retries at this interval without falling back to an older spec.
-const bundleInterval = 5 * time.Second
+// Use the same window for either order of the two API writes. Paired
+// invocations and queued Jobs can poll independently of this window.
+const (
+	bundleWindow       = 10 * time.Second
+	jobRequeueInterval = 5 * time.Second
+)
 
 func sameBundle(run *jobRun, cji *crd.ClowdJobInvocation) bool {
 	if run.job.CreationTimestamp.IsZero() || cji.CreationTimestamp.IsZero() {
 		return !jobFinished(run.job)
 	}
-	return !cji.CreationTimestamp.After(run.job.CreationTimestamp.Add(bundleInterval))
+	return !cji.CreationTimestamp.After(run.job.CreationTimestamp.Add(bundleWindow))
 }
 
 func (r *ClowdJobInvocationReconciler) reconcileJob(ctx context.Context, cache *rc.ObjectCache, job *crd.Job, app *crd.ClowdApp, env *crd.ClowdEnvironment, cji *crd.ClowdJobInvocation, invoked bool) (bool, error) {

@@ -95,6 +95,34 @@ func (f *runFixture) finish(j batchv1.Job) {
 	require.NoError(f.T, f.Status().Update(f.Context(), &j))
 }
 
+func TestCJIUnpairedWindow(t *testing.T) {
+	t.Run("CJI first", func(t *testing.T) {
+		f := newRunFixture(t, interceptor.Funcs{})
+		next := f.create("next", "sql")
+		next.CreationTimestamp = metav1.NewTime(time.Now().Add(-6 * time.Second))
+		require.NoError(t, f.Update(f.Context(), next))
+		require.NoError(t, f.reconcile(next))
+		f.jobs(0)
+
+		f.updateApp("b.sql", "")
+		next.CreationTimestamp = metav1.NewTime(time.Now().Add(-11 * time.Second))
+		require.NoError(t, f.Update(f.Context(), next))
+		require.NoError(t, f.reconcile(next))
+		job := f.jobs(1)[0]
+		require.Equal(t, "b.sql", job.Spec.Template.Spec.Containers[0].Env[0].Value)
+	})
+
+	t.Run("app first", func(t *testing.T) {
+		start := time.Unix(100, 0)
+		run := jobRun{job: &batchv1.Job{ObjectMeta: metav1.ObjectMeta{CreationTimestamp: metav1.NewTime(start)}}}
+		cji := &crd.ClowdJobInvocation{}
+		cji.CreationTimestamp = metav1.NewTime(start.Add(10 * time.Second))
+		require.True(t, sameBundle(&run, cji))
+		cji.CreationTimestamp = metav1.NewTime(start.Add(11 * time.Second))
+		require.False(t, sameBundle(&run, cji))
+	})
+}
+
 func TestCJICombinedUpdate(t *testing.T) {
 	for _, order := range []string{"app-first", "new-invocation-first", "paired-cji-first", "paired-app-first", "uid-only"} {
 		t.Run(order, func(t *testing.T) {

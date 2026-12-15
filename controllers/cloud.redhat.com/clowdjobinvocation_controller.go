@@ -225,7 +225,7 @@ func (r *ClowdJobInvocationReconciler) Reconcile(ctx context.Context, req ctrl.R
 		if invoked {
 			return ctrl.Result{}, SetClowdJobInvocationConditions(ctx, r.Client, &cji, crd.ReconciliationSuccessful, nil)
 		}
-		return ctrl.Result{RequeueAfter: bundleInterval}, nil
+		return ctrl.Result{RequeueAfter: jobRequeueInterval}, nil
 	}
 	currentHash, hashErr := computeCJIJobHash(&app, &cji)
 	if invoked {
@@ -297,9 +297,9 @@ func (r *ClowdJobInvocationReconciler) Reconcile(ctx context.Context, req ctrl.R
 	}
 
 	// A new same-image CJI may arrive before the new app spec. Defer the
-	// initial read until both writes have had a chance to arrive.
+	// first run until both writes have had a chance to arrive.
 	if !invoked && !explicit && len(cji.Spec.Jobs) > 0 && storedHash == "" && !cji.CreationTimestamp.IsZero() {
-		if delay := time.Until(cji.CreationTimestamp.Add(bundleInterval)); delay > 0 {
+		if delay := time.Until(cji.CreationTimestamp.Add(bundleWindow)); delay > 0 {
 			return ctrl.Result{RequeueAfter: delay}, nil
 		}
 	}
@@ -429,7 +429,7 @@ func (r *ClowdJobInvocationReconciler) Reconcile(ctx context.Context, req ctrl.R
 	cji.Status.JobMap = next.Status.JobMap
 	err := setClowdJobInvocationConditions(ctx, r.Client, &cji, crd.ReconciliationSuccessful, oldStatus, nil)
 	if waiting && err == nil {
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+		return ctrl.Result{RequeueAfter: jobRequeueInterval}, nil
 	}
 	return ctrl.Result{}, err
 }
