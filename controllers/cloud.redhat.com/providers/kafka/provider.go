@@ -32,7 +32,18 @@ type providerInterface interface {
 	getConnectClusterUserName() string
 	getBootstrapServersString() string
 	connectConfig(*apiextensions.JSON) error
+	connectTopics() kafkaConnectTopics
 	getKafkaConnectTrustedCertSecretName() (string, error)
+}
+
+// kafkaConnectTopics defines the Kafka Connect worker settings that newer Strimzi
+// versions (>= 0.46.0) require as top-level KafkaConnect spec fields instead of
+// entries in spec.config.
+type kafkaConnectTopics struct {
+	GroupID            string
+	ConfigStorageTopic string
+	OffsetStorageTopic string
+	StatusStorageTopic string
 }
 
 type rootKafkaProvider struct {
@@ -40,7 +51,7 @@ type rootKafkaProvider struct {
 }
 
 // DefaultImageKafkaConnect defines the default Kafka Connect image
-var DefaultImageKafkaConnect = "quay.io/redhat-services-prod/hcm-eng-prod-tenant/kafka-connect"
+var DefaultImageKafkaConnect = "quay.io/redhat-services-prod/hcm-eng-prod-tenant/kafka-connect/kafka-connect:latest"
 
 // ProvName is the name/ident of the provider
 var ProvName = "kafka"
@@ -355,14 +366,20 @@ func configureKafkaConnectCluster(s providerInterface) error {
 		return fmt.Errorf("could not unmarshal config: %w", err)
 	}
 
+	topics := s.connectTopics()
+
 	username := s.getConnectClusterUserName()
 
 	k.Spec = &strimzi.KafkaConnectSpec{
-		Replicas:         &replicas,
-		BootstrapServers: s.getBootstrapServersString(),
-		Version:          &version,
-		Config:           &config,
-		Image:            &image,
+		Replicas:           &replicas,
+		BootstrapServers:   s.getBootstrapServersString(),
+		Version:            &version,
+		Config:             &config,
+		GroupID:            topics.GroupID,
+		ConfigStorageTopic: topics.ConfigStorageTopic,
+		OffsetStorageTopic: topics.OffsetStorageTopic,
+		StatusStorageTopic: topics.StatusStorageTopic,
+		Image:              &image,
 		Resources: &strimzi.KafkaConnectSpecResources{
 			Requests: &kcRequests,
 			Limits:   &kcLimits,

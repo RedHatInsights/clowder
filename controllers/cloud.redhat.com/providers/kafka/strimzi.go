@@ -516,19 +516,22 @@ func (s *strimziProvider) configureKafkaCluster() error {
 func (s strimziProvider) connectConfig(config *apiextensions.JSON) error {
 
 	rawConfig := []byte(`{
-		"config.storage.replication.factor":       "1",
-		"config.storage.topic":                    "connect-cluster-configs",
-		"connector.client.config.override.policy": "All",
-		"group.id":                                "connect-cluster",
-		"offset.storage.replication.factor":       "1",
-		"offset.storage.topic":                    "connect-cluster-offsets",
-		"status.storage.replication.factor":       "1",
-		"status.storage.topic":                    "connect-cluster-status",
 		"config.providers":                        "secrets",
-		"config.providers.secrets.class":          "io.strimzi.kafka.KubernetesSecretConfigProvider"
+		"config.providers.secrets.class":          "io.strimzi.kafka.KubernetesSecretConfigProvider",
+		"key.converter":                           "org.apache.kafka.connect.json.JsonConverter",
+		"value.converter":                         "org.apache.kafka.connect.json.JsonConverter"
 	}`)
 
 	return config.UnmarshalJSON(rawConfig)
+}
+
+func (s strimziProvider) connectTopics() kafkaConnectTopics {
+	return kafkaConnectTopics{
+		GroupID:            "connect-cluster",
+		ConfigStorageTopic: "connect-cluster-configs",
+		OffsetStorageTopic: "connect-cluster-offsets",
+		StatusStorageTopic: "connect-cluster-status",
+	}
 }
 
 func (s *strimziProvider) getConnectClusterUserName() string {

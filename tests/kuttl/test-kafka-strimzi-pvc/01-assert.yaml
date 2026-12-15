@@ -69,13 +69,17 @@ metadata:
     strimzi.io/use-connector-resources: 'true'
 spec:
   version: "3.8.0"
-  image: "quay.io/redhat-services-prod/hcm-eng-prod-tenant/kafka-connect"
+  image: "quay.io/redhat-services-prod/hcm-eng-prod-tenant/kafka-connect/kafka-connect:latest"
   bootstrapServers: my-pvc-cluster-kafka-bootstrap.test-kafka-strimzi-pvc-kafka.svc:9092
+  groupId: connect-cluster
+  configStorageTopic: connect-cluster-configs
+  offsetStorageTopic: connect-cluster-offsets
+  statusStorageTopic: connect-cluster-status
   config:
-    group.id: connect-cluster
-    offset.storage.topic: connect-cluster-offsets
-    config.storage.topic: connect-cluster-configs
-    status.storage.topic: connect-cluster-status
+    config.providers: secrets
+    config.providers.secrets.class: io.strimzi.kafka.KubernetesSecretConfigProvider
+    key.converter: org.apache.kafka.connect.json.JsonConverter
+    value.converter: org.apache.kafka.connect.json.JsonConverter
   resources:  # assert default resource settings are used
     limits:
       cpu: 500m

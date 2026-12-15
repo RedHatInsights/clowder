@@ -213,13 +213,9 @@ func (s mskProvider) connectConfig(config *apiextensions.JSON) error {
 
 	connectConfig := genericConfig{
 		"config.storage.replication.factor":       strconv.Itoa(replicas),
-		"config.storage.topic":                    fmt.Sprintf("%v-connect-cluster-configs", s.Env.Name),
 		"connector.client.config.override.policy": "All",
-		"group.id":                          "connect-cluster",
-		"offset.storage.replication.factor": strconv.Itoa(replicas),
-		"offset.storage.topic":              fmt.Sprintf("%v-connect-cluster-offsets", s.Env.Name),
-		"status.storage.replication.factor": strconv.Itoa(replicas),
-		"status.storage.topic":              fmt.Sprintf("%v-connect-cluster-status", s.Env.Name),
+		"offset.storage.replication.factor":       strconv.Itoa(replicas),
+		"status.storage.replication.factor":       strconv.Itoa(replicas),
 	}
 
 	byteData, err := json.Marshal(connectConfig)
@@ -227,6 +223,15 @@ func (s mskProvider) connectConfig(config *apiextensions.JSON) error {
 		return err
 	}
 	return config.UnmarshalJSON(byteData)
+}
+
+func (s mskProvider) connectTopics() kafkaConnectTopics {
+	return kafkaConnectTopics{
+		GroupID:            "connect-cluster",
+		ConfigStorageTopic: fmt.Sprintf("%v-connect-cluster-configs", s.Env.Name),
+		OffsetStorageTopic: fmt.Sprintf("%v-connect-cluster-offsets", s.Env.Name),
+		StatusStorageTopic: fmt.Sprintf("%v-connect-cluster-status", s.Env.Name),
+	}
 }
 
 func (s *mskProvider) getKafkaConfig(brokers []config.BrokerConfig) *config.KafkaConfig {
