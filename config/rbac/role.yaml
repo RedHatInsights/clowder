@@ -157,6 +157,7 @@ rules:
   - kafka.strimzi.io
   resources:
   - kafkaconnects
+  - kafkanodepools
   - kafkas
   - kafkatopics
   - kafkausers

@@ -79,8 +79,15 @@ var CyndiConfigMap = rc.NewSingleResourceIdent(ProvName, "cyndi_config_map", &co
 // KafkaTopic is the resource ident for a KafkaTopic object.
 var KafkaTopic = rc.NewSingleResourceIdent(ProvName, "kafka_topic", &strimzi.KafkaTopic{}, rc.ResourceOptions{WriteNow: true})
 
-// KafkaConnect is the resource ident for a KafkaConnect object.
-var KafkaConnect = rc.NewSingleResourceIdent(ProvName, "kafka_connect", &strimzi.KafkaConnect{}, rc.ResourceOptions{WriteNow: true})
+// KafkaConnect is the resource ident for a KafkaConnect object. It must not be
+// instant-applied: the Kafka Connect operator reconciles on create and a
+// partially-populated spec would be rendered into the worker configuration,
+// wedging the reconcile for its readiness timeout. The full spec is applied at
+// the end of reconciliation instead.
+var KafkaConnect = rc.NewSingleResourceIdent(ProvName, "kafka_connect", &strimzi.KafkaConnect{})
+
+// KafkaNodePool is the resource ident for a KafkaNodePool object.
+var KafkaNodePool = rc.NewSingleResourceIdent(ProvName, "kafka_node_pool", &strimzi.KafkaNodePool{}, rc.ResourceOptions{WriteNow: true})
 
 // GetKafka returns the correct kafka provider based on the environment.
 func GetKafka(c *providers.Provider) (providers.ClowderProvider, error) {
