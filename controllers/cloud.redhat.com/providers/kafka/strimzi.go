@@ -56,6 +56,7 @@ func NewStrimzi(p *providers.Provider) (providers.ClowderProvider, error) {
 		CyndiConfigMap,
 		KafkaTopic,
 		KafkaInstance,
+		KafkaNodePool,
 		KafkaConnect,
 		KafkaUser,
 		KafkaConnectUser,
@@ -510,7 +511,63 @@ func (s *strimziProvider) configureKafkaCluster() error {
 	k.SetLabels(providers.Labels{"env": s.Env.Name})
 	k.SetOwnerReferences([]metav1.OwnerReference{s.Env.MakeOwnerReference()})
 
+	if err := s.configureKafkaNodePool(replicas, storageSize, deleteClaim, kafRequests, kafLimits); err != nil {
+		return err
+	}
+
 	return s.Cache.Update(KafkaInstance, k)
+}
+
+// configureKafkaNodePool creates the KafkaNodePool required by Strimzi 0.46+
+// operators (AMQ Streams 3.x) to run KRaft-based Kafka clusters. Operators of
+// that generation ignore the deprecated ZooKeeper-era replicas/storage fields
+// on the Kafka resource and take them from the node pool instead. Older
+// operators ignore node pools entirely for ZooKeeper-based clusters, so this
+// resource is safe to create everywhere.
+func (s *strimziProvider) configureKafkaNodePool(replicas int32, storageSize string, deleteClaim bool, kafRequests, kafLimits apiextensions.JSON) error {
+	poolNN := types.NamespacedName{
+		Namespace: getKafkaNamespace(s.Env),
+		Name:      fmt.Sprintf("%s-pool", getKafkaName(s.Env)),
+	}
+
+	np := &strimzi.KafkaNodePool{}
+
+	if err := s.Cache.Create(KafkaNodePool, poolNN, np); err != nil {
+		return err
+	}
+
+	storage := strimzi.KafkaNodePoolSpecStorage{
+		Type: strimzi.KafkaNodePoolSpecStorageTypeEphemeral,
+	}
+
+	if s.Env.Spec.Providers.Kafka.PVC {
+		storage.Type = strimzi.KafkaNodePoolSpecStorageTypePersistentClaim
+		storage.Size = &storageSize
+		storage.DeleteClaim = &deleteClaim
+	}
+
+	np.Spec = &strimzi.KafkaNodePoolSpec{
+		Replicas: replicas,
+		Roles: []strimzi.KafkaNodePoolSpecRolesElem{
+			strimzi.KafkaNodePoolSpecRolesElemController,
+			strimzi.KafkaNodePoolSpecRolesElemBroker,
+		},
+		Storage: storage,
+		Resources: &strimzi.KafkaNodePoolSpecResources{
+			Requests: &kafRequests,
+			Limits:   &kafLimits,
+		},
+	}
+
+	np.SetName(poolNN.Name)
+	np.SetNamespace(poolNN.Namespace)
+	np.SetLabels(providers.Labels{
+		"env":                s.Env.Name,
+		"strimzi.io/cluster": getKafkaName(s.Env),
+	})
+	np.SetOwnerReferences([]metav1.OwnerReference{s.Env.MakeOwnerReference()})
+
+	return s.Cache.Update(KafkaNodePool, np)
 }
 
 func (s strimziProvider) connectConfig(config *apiextensions.JSON) error {
