@@ -222,6 +222,7 @@ func (s mskProvider) connectConfig(config *apiextensions.JSON) error {
 		"group.id":                          "connect-cluster",
 		"offset.storage.replication.factor": strconv.Itoa(replicas),
 		"offset.storage.topic":              fmt.Sprintf("%v-connect-cluster-offsets", s.Env.Name),
+		"plugin.discovery":                  "service_load",
 		"status.storage.replication.factor": strconv.Itoa(replicas),
 		"status.storage.topic":              fmt.Sprintf("%v-connect-cluster-status", s.Env.Name),
 	}
