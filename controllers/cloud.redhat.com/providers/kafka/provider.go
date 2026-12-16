@@ -53,7 +53,7 @@ type rootKafkaProvider struct {
 }
 
 // DefaultImageKafkaConnect defines the default Kafka Connect image
-var DefaultImageKafkaConnect = "quay.io/redhat-services-prod/hcm-eng-prod-tenant/kafka-connect/kafka-connect:latest"
+var DefaultImageKafkaConnect = "quay.io/redhat-services-prod/hcm-eng-prod-tenant/kafka-connect:latest"
 
 // connectFieldsAppliedOnce tracks whether the top-level KafkaConnect worker
 // fields have been applied at least once, so the provider can detect operators

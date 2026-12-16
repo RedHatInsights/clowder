@@ -100,6 +100,7 @@ spec:
     config.storage.topic: connect-cluster-configs
     group.id: connect-cluster
     key.converter: org.apache.kafka.connect.json.JsonConverter
+    plugin.discovery: service_load
     offset.storage.replication.factor: "-1"
     offset.storage.topic: connect-cluster-offsets
     status.storage.replication.factor: "-1"

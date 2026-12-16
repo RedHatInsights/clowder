@@ -586,6 +586,7 @@ func (s strimziProvider) connectConfig(config *apiextensions.JSON) error {
 		"key.converter":                           "org.apache.kafka.connect.json.JsonConverter",
 		"offset.storage.replication.factor":       "-1",
 		"offset.storage.topic":                    "connect-cluster-offsets",
+		"plugin.discovery":                        "service_load",
 		"status.storage.replication.factor":       "-1",
 		"status.storage.topic":                    "connect-cluster-status",
 		"value.converter":                         "org.apache.kafka.connect.json.JsonConverter"
