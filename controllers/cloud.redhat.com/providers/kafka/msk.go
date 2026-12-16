@@ -211,6 +211,10 @@ func (s mskProvider) connectConfig(config *apiextensions.JSON) error {
 		replicas = s.Env.Spec.Providers.Kafka.KafkaConnectReplicaCount
 	}
 
+	// The group.id / *.storage.topic keys are kept in spec.config for compatibility
+	// with operators older than Strimzi 0.49.0, which prune the top-level
+	// KafkaConnect fields. Newer operators prefer the top-level fields and ignore
+	// these deprecated keys.
 	connectConfig := genericConfig{
 		"config.storage.replication.factor":       strconv.Itoa(replicas),
 		"config.storage.topic":                    fmt.Sprintf("%v-connect-cluster-configs", s.Env.Name),
@@ -227,6 +231,15 @@ func (s mskProvider) connectConfig(config *apiextensions.JSON) error {
 		return err
 	}
 	return config.UnmarshalJSON(byteData)
+}
+
+func (s mskProvider) connectTopics() kafkaConnectTopics {
+	return kafkaConnectTopics{
+		GroupID:            "connect-cluster",
+		ConfigStorageTopic: fmt.Sprintf("%v-connect-cluster-configs", s.Env.Name),
+		OffsetStorageTopic: fmt.Sprintf("%v-connect-cluster-offsets", s.Env.Name),
+		StatusStorageTopic: fmt.Sprintf("%v-connect-cluster-status", s.Env.Name),
+	}
 }
 
 func (s *mskProvider) getKafkaConfig(brokers []config.BrokerConfig) *config.KafkaConfig {

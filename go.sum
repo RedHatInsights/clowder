@@ -48,8 +48,8 @@ github.com/RedHatInsights/go-difflib v1.0.0 h1:BoruyjZfxO81sEynhkG6c4SMAQOjuBWez
 github.com/RedHatInsights/go-difflib v1.0.0/go.mod h1:UMKOFdypYfrKT1B1nbGodM09nhOiAmcjes8qWP7Myrs=
 github.com/RedHatInsights/rhc-osdk-utils v0.15.1 h1:eWjEuwOg+pbLbfQVXC2GQqN52pfiVIR6YqpTr392oOA=
 github.com/RedHatInsights/rhc-osdk-utils v0.15.1/go.mod h1:BJ+GukrCAJ6WPlLCzNoo+NGftGhAVqWWO3iU1Lq8DAU=
-github.com/RedHatInsights/strimzi-client-go v0.40.0 h1:2s2FhRpmSlZDz4AziMUoPI91lWYMRPezcR0ICvwtsus=
-github.com/RedHatInsights/strimzi-client-go v0.40.0/go.mod h1:aOsHx9Lu4ZvS3KR+j6/X+uiyweX594098CYDEdg8kYM=
+github.com/RedHatInsights/strimzi-client-go v0.41.0 h1:u7veO+yggyWCdDYV8bdYtK48EcnuPelzKxoiI8wt3fs=
+github.com/RedHatInsights/strimzi-client-go v0.41.0/go.mod h1:jNu3wViFcbJCehYp62F/DpVtzyMNHFKrKyjXoFro89g=
 github.com/antlr4-go/antlr/v4 v4.13.1 h1:SqQKkuVZ+zWkMMNkjy5FZe5mr5WURWnlpmOuzYWrPrQ=
 github.com/antlr4-go/antlr/v4 v4.13.1/go.mod h1:GKmUxMtwp6ZgGwZSva4eWPC5mS6vUAmOABFgjdkM7Nw=
 github.com/armon/consul-api v0.0.0-20180202201655-eb2c6b5be1b6/go.mod h1:grANhF5doyWs3UAsr3K4I6qtAmlQcZDesFNEHPZAzj8=

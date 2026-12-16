@@ -21,6 +21,7 @@ spec:
         namespace: test-clowdapp-watcher-kafka-app-interface-ca
         forceTLS: true
       connect:
+        image: quay.io/cloudservices/xjoin-kafka-connect-strimzi:9ead624
         namespace: test-clowdapp-watcher-kafka-app-interface-ca
         name: test-clowdapp-watcher-kafka-app-interface-ca
     db:

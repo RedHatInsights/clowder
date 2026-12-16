@@ -515,20 +515,35 @@ func (s *strimziProvider) configureKafkaCluster() error {
 
 func (s strimziProvider) connectConfig(config *apiextensions.JSON) error {
 
+	// The group.id / *.storage.topic keys are kept in spec.config for compatibility
+	// with operators older than Strimzi 0.49.0, which prune the top-level
+	// KafkaConnect fields. Newer operators prefer the top-level fields and ignore
+	// these deprecated keys. A replication factor of -1 defers to the broker's
+	// default replication factor.
 	rawConfig := []byte(`{
-		"config.storage.replication.factor":       "1",
-		"config.storage.topic":                    "connect-cluster-configs",
-		"connector.client.config.override.policy": "All",
-		"group.id":                                "connect-cluster",
-		"offset.storage.replication.factor":       "1",
-		"offset.storage.topic":                    "connect-cluster-offsets",
-		"status.storage.replication.factor":       "1",
-		"status.storage.topic":                    "connect-cluster-status",
 		"config.providers":                        "secrets",
-		"config.providers.secrets.class":          "io.strimzi.kafka.KubernetesSecretConfigProvider"
+		"config.providers.secrets.class":          "io.strimzi.kafka.KubernetesSecretConfigProvider",
+		"config.storage.replication.factor":       "-1",
+		"config.storage.topic":                    "connect-cluster-configs",
+		"group.id":                                "connect-cluster",
+		"key.converter":                           "org.apache.kafka.connect.json.JsonConverter",
+		"offset.storage.replication.factor":       "-1",
+		"offset.storage.topic":                    "connect-cluster-offsets",
+		"status.storage.replication.factor":       "-1",
+		"status.storage.topic":                    "connect-cluster-status",
+		"value.converter":                         "org.apache.kafka.connect.json.JsonConverter"
 	}`)
 
 	return config.UnmarshalJSON(rawConfig)
+}
+
+func (s strimziProvider) connectTopics() kafkaConnectTopics {
+	return kafkaConnectTopics{
+		GroupID:            "connect-cluster",
+		ConfigStorageTopic: "connect-cluster-configs",
+		OffsetStorageTopic: "connect-cluster-offsets",
+		StatusStorageTopic: "connect-cluster-status",
+	}
 }
 
 func (s *strimziProvider) getConnectClusterUserName() string {

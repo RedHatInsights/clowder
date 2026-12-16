@@ -91,13 +91,20 @@ spec:
       imagePullSecrets:
       - name: env-test-kafka-strimzi-ephemeral-pull-secret-clowder-copy
   version: "3.8.0"
-  image: "quay.io/redhat-services-prod/hcm-eng-prod-tenant/kafka-connect"
+  image: "quay.io/cloudservices/xjoin-kafka-connect-strimzi:9ead624"
   # bootstrapServers is asserted in json asserts
   config:
-    group.id: connect-cluster
-    offset.storage.topic: connect-cluster-offsets
+    config.providers: secrets
+    config.providers.secrets.class: io.strimzi.kafka.KubernetesSecretConfigProvider
+    config.storage.replication.factor: "-1"
     config.storage.topic: connect-cluster-configs
+    group.id: connect-cluster
+    key.converter: org.apache.kafka.connect.json.JsonConverter
+    offset.storage.replication.factor: "-1"
+    offset.storage.topic: connect-cluster-offsets
+    status.storage.replication.factor: "-1"
     status.storage.topic: connect-cluster-status
+    value.converter: org.apache.kafka.connect.json.JsonConverter
   resources:  # assert resource settings from ClowdEnvironment are used
     limits:
       cpu: 400m
